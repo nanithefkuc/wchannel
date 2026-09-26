@@ -1,0 +1,15 @@
+[package]
+name = "wchannel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Deterministic seeded simulator for a bursty bit-erasure + packet-delivery wireless channel"
+license = "MIT"
+repository = "https://github.com/suisei/wchannel"
+keywords = ["wireless", "channel", "simulation", "error-model", "gilbert-elliott"]
+categories = ["science", "simulation"]
+
+[dependencies]
+rand = "0.9"
+rand_chacha = "0.9"
+rand_distr = "0.5"
