@@ -1,3 +1,7 @@
+//! Output types: [`Delivered`](crate::Delivered) copies, [`Event`](crate::Event)
+//! log entries, run/delay summaries, per-call [`Stats`](crate::Stats), and the
+//! [`ChannelOutput`](crate::ChannelOutput) container.
+
 #[derive(Debug, Clone, PartialEq)]
 /// One delivered copy: corrupted bytes plus the erasure mask, timing, and identity.
 #[non_exhaustive]
@@ -163,5 +167,10 @@ impl ChannelOutput {
     /// Consume into the delivered copies.
     pub fn into_delivered(self) -> Vec<Delivered> {
         self.delivered
+    }
+
+    /// Consume into `(delivered, events, stats)`.
+    pub fn into_parts(self) -> (Vec<Delivered>, Vec<Event>, Stats) {
+        (self.delivered, self.events, self.stats)
     }
 }

@@ -1,3 +1,6 @@
+//! Packet-delivery engine: per-copy delay sampling (Uniform/Normal/Pareto)
+//! clamped at zero. Drop/duplication decisions live in `Channel::transmit_inner`.
+
 use crate::config::{DeliveryParams, JitterDist};
 use rand::Rng;
 use rand::distr::Distribution;

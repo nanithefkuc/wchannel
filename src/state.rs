@@ -1,3 +1,7 @@
+//! Generic discrete-time Markov chain with inverse-CDF row sampling.
+//! Starts at state 0; use `set_state` or the `InitialState::Stationary` solver
+//! in `crate` for other starts.
+
 use rand::Rng;
 
 #[derive(Debug, Clone)]

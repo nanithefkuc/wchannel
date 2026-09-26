@@ -1,3 +1,7 @@
+//! Channel configuration: bit-channel laws, delivery params, jitter distributions,
+//! and the [`ConfigError`](crate::ConfigError) taxonomy. All probabilities validate
+//! to [0, 1]; transition matrices must be square with rows summing to 1.
+
 use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -367,6 +371,69 @@ mod tests {
             BitChannel::from_parts(vec![vec![2.0, -1.0]], vec![StateLaw::new(0.0, 0.0)]).is_err()
         );
         assert!(BitChannel::from_parts(vec![vec![1.0]], vec![StateLaw::new(0.0, 0.0)]).is_ok());
+    }
+
+    #[test]
+    fn validation_rejects_bad_rows_and_ranges() {
+        // Bad transition entry.
+        assert!(BitChannel::from_parts(vec![vec![2.0]], vec![StateLaw::new(0.0, 0.0)]).is_err());
+        // Delivery validation: each arm.
+        for params in [
+            DeliveryParams {
+                drop_corr: 1.0,
+                ..Default::default()
+            },
+            DeliveryParams {
+                drop_corr: -0.1,
+                ..Default::default()
+            },
+            DeliveryParams {
+                dup_max_extra: 9,
+                ..Default::default()
+            },
+            DeliveryParams {
+                base_delay: -1.0,
+                ..Default::default()
+            },
+            DeliveryParams {
+                base_delay: f64::INFINITY,
+                ..Default::default()
+            },
+            DeliveryParams {
+                base_delay: f64::MAX,
+                ..Default::default()
+            },
+            DeliveryParams {
+                jitter: -1.0,
+                ..Default::default()
+            },
+            DeliveryParams {
+                jitter: f64::NAN,
+                ..Default::default()
+            },
+            DeliveryParams {
+                jitter: f64::MAX,
+                ..Default::default()
+            },
+        ] {
+            assert!(params.validate().is_err(), "{params:?}");
+        }
+        // Display impls render without panic.
+        for e in [
+            ConfigError::ProbabilityOutOfRange {
+                name: "x".into(),
+                value: 2.0,
+            },
+            ConfigError::TransitionMatrix { reason: "r".into() },
+            ConfigError::InvalidDelivery { reason: "r".into() },
+            ConfigError::InfeasibleTarget { reason: "r".into() },
+            ConfigError::InitialStateOutOfRange {
+                index: 3,
+                states: 2,
+            },
+        ] {
+            assert!(!e.to_string().is_empty());
+        }
     }
 
     #[test]

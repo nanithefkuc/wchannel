@@ -109,6 +109,7 @@ impl Channel {
 
     /// Start a builder with `memoryless(0, 0)`, default delivery, events on,
     /// [`ErasureHandling::Flag`](crate::ErasureHandling), [`InitialState::Zero`](crate::InitialState).
+    #[must_use]
     pub fn builder(seed: u64) -> ChannelBuilder {
         ChannelBuilder {
             seed,
@@ -126,9 +127,9 @@ impl Channel {
     /// calls, so `transmit` and `transmit_one` can be mixed and arrivals stay
     /// continuous. Output for the single input is already arrival-sorted.
     /// Run statistics cover this payload only.
-    pub fn transmit_one<P: AsRef<[u8]>>(&mut self, payload: &P) -> ChannelOutput {
+    pub fn transmit_one<P: AsRef<[u8]> + ?Sized>(&mut self, payload: &P) -> ChannelOutput {
         let out = self.transmit_inner(
-            core::slice::from_ref(payload),
+            core::slice::from_ref(&payload),
             self.next_index,
             core::iter::repeat(None),
         );
@@ -356,6 +357,7 @@ pub struct ChannelBuilder {
 
 impl ChannelBuilder {
     /// Set a prebuilt bit channel.
+    #[must_use]
     pub fn bit_channel(mut self, bit: BitChannel) -> Self {
         self.bit = bit;
         self
@@ -380,6 +382,7 @@ impl ChannelBuilder {
     ///
     /// # Panics
     /// Panics on out-of-range probabilities.
+    #[must_use]
     pub fn bit_memoryless(self, ber: f64, erase: f64) -> Self {
         self.try_bit_memoryless(ber, erase)
             .expect("invalid memoryless params")
@@ -389,6 +392,7 @@ impl ChannelBuilder {
     ///
     /// # Panics
     /// Panics on invalid params.
+    #[must_use]
     pub fn gilbert_elliott(self, p: GEParams) -> Self {
         self.try_gilbert_elliott(p).expect("invalid GE params")
     }
@@ -397,30 +401,35 @@ impl ChannelBuilder {
     ///
     /// # Panics
     /// Panics on infeasible targets.
+    #[must_use]
     pub fn gilbert_elliott_from_stats(self, target: GETarget) -> Self {
         self.try_gilbert_elliott_from_stats(target)
             .expect("infeasible GE statistics target")
     }
 
     /// Set delivery impairments (validated at [`build`](ChannelBuilder::build)).
+    #[must_use]
     pub fn delivery(mut self, delivery: DeliveryParams) -> Self {
         self.delivery = delivery;
         self
     }
 
     /// Toggle the per-bit/byte event log (stats are always collected).
+    #[must_use]
     pub fn collect_events(mut self, collect: bool) -> Self {
         self.collect_events = collect;
         self
     }
 
     /// Set erased-byte handling.
+    #[must_use]
     pub fn erasure(mut self, erasure: ErasureHandling) -> Self {
         self.erasure = erasure;
         self
     }
 
     /// Set the initial Markov-chain state policy.
+    #[must_use]
     pub fn initial_state(mut self, initial: InitialState) -> Self {
         self.initial = initial;
         self
@@ -1086,6 +1095,41 @@ mod tests {
         assert!((out.delivered()[0].arrival - 52.0).abs() < 1e-9);
         assert_eq!(out.stats().max_displacement, 1);
         assert_eq!(out.stats().delay.mean, Some(2.0));
+    }
+
+    #[test]
+    fn dup_without_events_still_counts() {
+        let mut ch = Channel::builder(11)
+            .delivery(DeliveryParams {
+                dup_prob: 1.0,
+                dup_max_extra: 2,
+                ..Default::default()
+            })
+            .collect_events(false)
+            .build()
+            .unwrap();
+        let out = ch.transmit(&[vec![3u8; 8]]);
+        assert_eq!(out.stats().duplicates, 2);
+        assert!(out.events().is_empty());
+        let (delivered, events, stats) = out.into_parts();
+        assert_eq!(delivered.len(), 3);
+        assert!(events.is_empty());
+        assert_eq!(stats.duplicates, 2);
+    }
+
+    #[test]
+    fn stationary_fallbacks_cover_singular_and_zero_sum() {
+        // Reducible to a single absorbing state not containing 0's class:
+        // P = [[0, 1], [0, 1]] already covered; singular path via 2^-53 rates.
+        let bit = BitChannel::gilbert_elliott(GEParams {
+            p_g2b: 2f64.powi(-53),
+            p_b2g: 2f64.powi(-53),
+            ..Default::default()
+        })
+        .unwrap();
+        let pi = stationary(&bit.transitions);
+        let sum: f64 = pi.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-9, "pi {pi:?}");
     }
 
     #[test]

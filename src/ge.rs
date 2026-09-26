@@ -1,3 +1,7 @@
+//! Gilbert-Elliott statistics: closed-form analysis and the
+//! `(BER, mean_error_run) → transitions` inverse (`from_stats`) with its
+//! clean-good and fixed-`pi_bad` branches.
+
 use crate::config::{ConfigError, GEParams, checked};
 
 const EPS: f64 = 1e-9;
@@ -243,6 +247,20 @@ mod tests {
         let a = p.analyze();
         assert_eq!(a.ber, 0.0);
         assert_eq!(a.mean_error_run, None);
+    }
+
+    #[test]
+    fn rejects_degenerate_and_unscalable_targets() {
+        // den == 0 but not the memoryless limit: x == h with the wrong run.
+        let e = GEParams::from_stats(GETarget::new(0.5, 3.0).ber_bad(0.5).pi_bad(0.5)).unwrap_err();
+        assert!(e.to_string().contains("ber_good equals ber_bad"));
+        assert!(GEParams::from_stats(GETarget::new(0.3, 2.0).ber_bad(0.5).pi_bad(0.5)).is_err());
+        // s_raw out of range (long error runs with tiny bad fraction).
+        assert!(
+            GEParams::from_stats(GETarget::new(0.001, 8.0).ber_bad(0.9).pi_bad(0.001)).is_err()
+        );
+        // p_g2b outside [0, 1] on the clean-good branch.
+        assert!(GEParams::from_stats(GETarget::new(0.8, 1.0).ber_bad(0.9)).is_err());
     }
 
     #[test]

@@ -143,6 +143,30 @@ an error is observed.
 `Event::BitFlip.bit` is the MSB-first index (`mask.leading_zeros()`): 0 =
 most significant bit.
 
+### Roadmap
+
+Deferred, not defects — tracked for future releases:
+
+- **Time-driven chain evolution.** Only transmitted bits advance the Markov
+  chain; drops and idle wall-clock gaps freeze the fade. Plan: advance the
+  chain by elapsed bit-times (or explicit idle injection) in
+  `transmit_with_times`.
+- **Cross-call delivery queue.** Arrival sorting is per call; streaming via
+  `transmit_one` never reorders across calls. Plan: optional ordered-release
+  buffer keyed by arrival.
+- **Fading-to-Markov front end.** No FSMC from Doppler/level-crossing rate
+  (Wang–Moayeri), no per-packet SNR, modulations beyond BPSK, or coding /
+  BER→PER mapping. `snr` helpers are static BER lookups.
+- **Richer fitting.** No K>1 Fritchman fit, no erasure fitting, no
+  goodness-of-fit output (e.g. KS test on run lengths), no trace I/O.
+- **Packet-level loss models.** No 2-/4-state Gilbert packet-loss process with
+  a target loss rate (`drop_corr` inflates the raw rate without an inverse
+  helper); no rate/serialization/queue modelling (delay ignores payload size).
+- **Run accumulation across calls.** `RunTracker` resets per call; long-run
+  statistics need manual aggregation.
+- **CI niceties applied:** `?Sized` payloads, `#[must_use]` builders,
+  `ChannelOutput::into_parts`, `Debug`+`Clone` on channel types.
+
 ### Builder errors
 
 `BitChannel::*` constructors return `Result`. The `ChannelBuilder` wrappers

@@ -69,6 +69,13 @@ mod tests {
     }
 
     #[test]
+    fn erfc_edge_cases_propagate() {
+        assert!(bpsk_ber_awgn(f64::NAN).is_nan());
+        assert_eq!(bpsk_ber_awgn(f64::INFINITY), 0.0);
+        assert!((bpsk_ber_awgn(f64::NEG_INFINITY) - 0.5).abs() < 1e-7);
+    }
+
+    #[test]
     fn monotone_in_snr() {
         let a: Vec<f64> = (-5..12).map(|d| bpsk_ber_awgn(f64::from(d))).collect();
         let r: Vec<f64> = (-5..20).map(|d| bpsk_ber_rayleigh(f64::from(d))).collect();

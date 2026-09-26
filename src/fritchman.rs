@@ -199,6 +199,50 @@ mod tests {
     }
 
     #[test]
+    fn fritchman_rejects_bad_probabilities() {
+        assert!(fritchman(1, &[2.0], 0.0, &[1.0], 0.5).is_err());
+        assert!(fritchman(1, &[0.1], 0.0, &[2.0], 0.5).is_err());
+        // Bad p_exit selects the p_exit arm; bad p_return-only selects the else arm.
+        assert!(fritchman(1, &[2.0], 0.0, &[0.5], 0.5).is_err());
+        assert!(fritchman(1, &[0.1], 0.0, &[-0.5], 0.5).is_err());
+        assert!(fritchman(1, &[0.1], 0.0, &[1.0], 2.0).is_err());
+        assert!(fritchman(1, &[0.1], 0.0, &[1.0], 0.5).is_ok());
+    }
+
+    #[test]
+    fn fit_trims_leading_error_edge_run() {
+        let trace = [
+            true, true, false, false, true, true, false, false, true, true,
+        ];
+        let (params, _) = fit_fritchman1(&trace, 0.9).unwrap();
+        assert!(params.p_g2b > 0.0);
+    }
+
+    #[test]
+    fn fit_trims_leading_clean_edge_run() {
+        // Starts and ends clean with 2+ gap runs: leading censored gap dropped.
+        let mut trace = vec![false, false, true];
+        trace.extend([false; 50]);
+        trace.push(true);
+        trace.extend([false; 50]);
+        let (p, _) = fit_fritchman1(&trace, 0.9).unwrap();
+        assert!(p.p_g2b > 0.0);
+    }
+
+    #[test]
+    fn fit_rejects_inconsistent_traces() {
+        // Error fraction exceeds ber_bad.
+        assert!(fit_fritchman1(&[true, true, false], 0.5).is_err());
+        // Mean error run 1 with tiny ber_bad implies rho <= 0.
+        assert!(fit_fritchman1(&[true, false, true, false], 0.01).is_err());
+        // Gap mean far from model.
+        let mut trace = vec![true];
+        trace.extend([false; 200]);
+        trace.push(true);
+        assert!(fit_fritchman1(&trace, 0.9).is_err());
+    }
+
+    #[test]
     fn fritchman_rejects_bad_return_sum() {
         assert!(fritchman(2, &[0.1, 0.2], 0.6, &[0.5, 0.6], 0.5).is_err());
         assert!(fritchman(0, &[], 0.0, &[], 0.5).is_err());

@@ -1,3 +1,7 @@
+//! Bit-layer corruption: per-bit flip with the current state's law (MSB-first,
+//! chain advanced once per bit), per-byte erasure with the byte-entry state's
+//! law, plus cross-payload error/gap run tracking.
+
 use crate::config::StateLaw;
 use crate::output::Event;
 use crate::state::MarkovChain;
@@ -230,7 +234,11 @@ mod tests {
                     assert_eq!(byte, i / 8);
                     assert_eq!(bit, (i % 8) as u8);
                 }
-                _ => panic!("unexpected event {ev:?}"),
+                Event::ByteErased { .. }
+                | Event::PayloadDuplicated { .. }
+                | Event::PayloadDropped { .. } => {
+                    panic!("unexpected event {ev:?}")
+                }
             }
         }
     }

@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Deterministic seeded simulator for a bursty bit-erasure + packet-delivery wireless channel"
+authors = ["Zaak <sing.zaak@gmail.com>"]
 license = "MIT"
-repository = "https://github.com/suisei/wchannel"
+repository = "https://github.com/nanithefkuc/wchannel"
+readme = "README.md"
 keywords = ["wireless", "channel", "simulation", "error-model", "gilbert-elliott"]
 categories = ["science", "simulation"]
 
