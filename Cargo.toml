@@ -1,17 +1,30 @@
 [package]
 name = "wchannel"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Deterministic seeded simulator for a bursty bit-erasure + packet-delivery wireless channel"
+description = "Deterministic seeded noisy channel simulator for codec verification and testing"
 authors = ["Zaak <sing.zaak@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/nanithefkuc/wchannel"
 readme = "README.md"
 keywords = ["wireless", "channel", "simulation", "error-model", "gilbert-elliott"]
 categories = ["science", "simulation"]
+include = [
+    "/src/**",
+    "/tests/**",
+    "/benches/**",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/BENCHMARKS.md",
+    "/benchmarks/**",
+]
+
+[[bench]]
+name = "throughput"
+harness = false
 
 [dependencies]
-rand = "0.9"
+rand = { version = "0.9", default-features = false }
 rand_chacha = "0.9"
-rand_distr = "0.5"

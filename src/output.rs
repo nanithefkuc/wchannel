@@ -1,68 +1,81 @@
-//! Output types: [`Delivered`](crate::Delivered) copies, [`Event`](crate::Event)
-//! log entries, run/delay summaries, per-call [`Stats`](crate::Stats), and the
-//! [`ChannelOutput`](crate::ChannelOutput) container.
+//! Composed channel output containers: deliveries, opt-in events, run/delay stats, and aggregate counts.
 
-#[derive(Debug, Clone, PartialEq)]
-/// One delivered copy: corrupted bytes plus the erasure mask, timing, and identity.
+/// One delivered copy from [`Channel::transmit`](crate::Channel::transmit).
 #[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Delivered {
-    /// Stream index of the source payload.
-    pub orig_index: usize,
-    /// Copy number (0 = original, ≥ 1 = duplicates).
-    pub copy_no: usize,
-    /// Corrupted bytes (see [`ErasureHandling`](crate::ErasureHandling) for erasure semantics).
+    /// Persistent stream payload index.
+    pub orig_index: u64,
+    /// Logical copy index (`0` = original, `>= 1` = extra copies).
+    pub copy_no: u8,
+    /// Corrupted payload bytes (check `erased` before consuming).
     pub bytes: Vec<u8>,
-    /// Per-byte erasure mask; always check before using `bytes`.
+    /// Per-byte erasure flags (`true` = erased).
     pub erased: Vec<bool>,
     /// Sampled delivery delay.
     pub delay: f64,
-    /// Arrival time (`clock + delay`).
+    /// Arrival timestamp (`clock + delay`).
     pub arrival: f64,
-    /// Explicit send timestamp supplied by the caller (`None` = index-as-clock).
+    /// Explicit caller send time (`None` when using index-as-clock).
     pub send_time: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-/// Progress event emitted when `collect_events` is on.
+/// Opt-in event recorded during [`Channel`](crate::Channel) transmission when `collect_events(true)` is set.
 #[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// One flipped bit (`bit` is the MSB-first index: 0 = most significant).
+    /// One flipped bit (`bit` is MSB-first index: `0` = MSB).
     BitFlip {
         /// Source payload index.
-        payload: usize,
-        /// Byte index.
+        payload: u64,
+        /// Physical attempt copy index (`0` under `NetworkCopy`).
+        copy_no: u8,
+        /// Byte offset within payload.
         byte: usize,
-        /// MSB-first bit index.
+        /// MSB-first bit offset (`0..8`).
         bit: u8,
     },
     /// One erased byte.
     ByteErased {
         /// Source payload index.
-        payload: usize,
-        /// Byte index.
+        payload: u64,
+        /// Physical attempt copy index (`0` under `NetworkCopy`).
+        copy_no: u8,
+        /// Byte offset within payload.
         byte: usize,
     },
-    /// One extra copy (emitted per extra copy).
+    /// One extra logical copy generated.
     PayloadDuplicated {
         /// Source payload index.
-        payload: usize,
+        payload: u64,
+        /// Assigned copy number (`>= 1`).
+        copy_no: u8,
     },
-    /// One dropped payload.
+    /// One network-layer payload drop.
     PayloadDropped {
         /// Source payload index.
-        payload: usize,
+        payload: u64,
+        /// Copy/attempt index (`0` under `NetworkCopy`).
+        copy_no: u8,
+    },
+    /// One logical copy discarded by [`ErasureHandling::Drop`](crate::ErasureHandling::Drop).
+    ErasureDropped {
+        /// Source payload index.
+        payload: u64,
+        /// Logical copy index.
+        copy_no: u8,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
 /// Run-length summary (error runs or gap runs of flipped bits).
 #[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RunStats {
     /// Number of complete runs.
     pub count: u64,
-    /// Mean run length; `None` when no run completed.
+    /// Mean run length (`None` when `count == 0`).
     pub mean: Option<f64>,
-    /// Longest run.
+    /// Maximum run length (`0` when `count == 0`).
     pub max: u64,
 }
 
@@ -77,63 +90,63 @@ impl RunStats {
     }
 }
 
-/// Delay summary over all delivered copies. `max` is 0.0 when nothing was
-/// delivered; `mean` is `None` in that case.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Welford-accumulated delay summary over delivered copies.
 #[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DelayStats {
     /// Number of delivered copies.
     pub count: u64,
-    /// Mean delay; `None` when nothing delivered.
+    /// Mean delay (`None` when nothing delivered).
     pub mean: Option<f64>,
-    /// Maximum delay (0.0 when nothing delivered).
+    /// Maximum delay (`0.0` when nothing delivered).
     pub max: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-/// Aggregate statistics for one `transmit` call.
+/// Aggregate statistics for one [`Channel`](crate::Channel) call.
+///
+/// Satisfies `delivered == inputs + duplicates - network_dropped - erasure_dropped`.
 #[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stats {
-    /// Payloads given.
-    pub inputs: usize,
-    /// Copies delivered.
-    pub delivered: usize,
-    /// Payloads dropped before corruption.
-    pub dropped: usize,
-    /// Extra copies produced.
-    pub duplicates: usize,
-    /// Copies discarded by [`ErasureHandling::Drop`](crate::ErasureHandling)
-    /// after bit-layer corruption (bits still counted as transmitted).
-    pub erasure_dropped: usize,
-    /// Bits corrupted (includes duplicates and erasure-dropped copies).
+    /// Source payloads submitted.
+    pub inputs: u64,
+    /// Physical network admission attempts (`inputs` under `NetworkCopy`, `inputs + duplicates` under `Retransmit`).
+    pub attempts: u64,
+    /// Extra logical copies generated (including extra retransmission attempts).
+    pub duplicates: u64,
+    /// Attempts dropped by the packet loss model before physical transmission.
+    pub network_dropped: u64,
+    /// Surviving logical copies discarded by `ErasureHandling::Drop`.
+    pub erasure_dropped: u64,
+    /// Copies delivered in `ChannelOutput::delivered()`.
+    pub delivered: u64,
+    /// Physical bits processed by the bit channel.
     pub bits_transmitted: u64,
-    /// Bits flipped.
+    /// Physical bits flipped.
     pub bits_flipped: u64,
-    /// `bits_flipped / bits_transmitted`; `None` when no bits.
+    /// Empirical bit-error rate (`bits_flipped / bits_transmitted`; `None` when `bits_transmitted == 0`).
     pub empirical_ber: Option<f64>,
-    /// Bytes corrupted.
+    /// Physical bytes processed by the bit channel.
     pub bytes_transmitted: u64,
-    /// Bytes flagged erased.
+    /// Physical bytes flagged erased.
     pub bytes_erased: u64,
-    /// `bytes_erased / bytes_transmitted`; `None` when no bytes.
+    /// Empirical byte-erasure rate (`None` when `bytes_transmitted == 0`).
     pub empirical_erasure_rate: Option<f64>,
-    /// Adjacent inversions in arrival order.
+    /// Adjacent inversions of `(orig_index, copy_no)` in arrival-sorted output.
     pub out_of_order_pairs: u64,
-    /// Maximum displacement: for each delivery, |arrival-sorted position minus
-    /// rank in `(orig_index, copy_no)` order|; the max over all deliveries.
-    /// 0 means arrival order matches index order exactly.
+    /// Maximum absolute rank difference between arrival order and `(orig_index, copy_no)` source order.
     pub max_displacement: u64,
-    /// Delay summary.
+    /// Delivery delay summary.
     pub delay: DelayStats,
-    /// Error-run summary (flushed at end of call).
+    /// Flipped-bit error run summary (flushed at end of call).
     pub error_runs: RunStats,
-    /// Gap-run summary (trailing gap censored).
+    /// Clean gap run summary (trailing gap censored).
     pub gap_runs: RunStats,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-/// Whole-buffer output of one `transmit` call: sorted deliveries, events, stats.
+/// Whole-buffer output of one [`Channel`](crate::Channel) transmission call.
 #[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChannelOutput {
     delivered: Vec<Delivered>,
     events: Vec<Event>,
@@ -150,26 +163,31 @@ impl ChannelOutput {
     }
 
     /// Arrival-sorted delivered copies.
+    #[must_use]
     pub fn delivered(&self) -> &[Delivered] {
         &self.delivered
     }
 
-    /// Event log (empty when `collect_events(false)`).
+    /// Event log (empty unless `collect_events(true)`).
+    #[must_use]
     pub fn events(&self) -> &[Event] {
         &self.events
     }
 
     /// Aggregate statistics.
+    #[must_use]
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
 
-    /// Consume into the delivered copies.
+    /// Consume into delivered copies.
+    #[must_use]
     pub fn into_delivered(self) -> Vec<Delivered> {
         self.delivered
     }
 
     /// Consume into `(delivered, events, stats)`.
+    #[must_use]
     pub fn into_parts(self) -> (Vec<Delivered>, Vec<Event>, Stats) {
         (self.delivered, self.events, self.stats)
     }
