@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "crate": "wchannel",
+  "crate_version": "0.2.0",
+  "library_commit": "16643540556a0f824349ad4218f8ea42f572fa57",
+  "recorded_utc": "2026-12-15T02:27:00Z",
+  "methodology": {
+    "harness": "benches/throughput.rs",
+    "profile": "bench",
+    "warmup_calls": 8,
+    "target_round_ms": 40,
+    "rounds": 9,
+    "aslr_disabled": true,
+    "exclusive_cpu_lock": true
+  },
+  "sessions": [
+    {
+      "host": "Intel Core i7-12700K",
+      "microarchitecture": "v3GfniCrypto",
+      "pinned_core": 8,
+      "os": "Linux 7.2.6-1-cachyos x86_64",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "results": [
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-4)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":16021,"median_rate":209816911632.388855,"min_rate":209535805647.301636,"max_rate":209973511586.952698,"median_gib_s":24.425903,"median_ns_op":2498.788,"spread_pct":0.209},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-3)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":1549,"median_rate":20412652926.408798,"min_rate":20372856317.600994,"max_rate":20563464921.155148,"median_gib_s":2.376346,"median_ns_op":25684.462,"spread_pct":0.934},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-2)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":165,"median_rate":2158190654.404819,"min_rate":2155220376.916024,"max_rate":2160228957.372099,"median_gib_s":0.251246,"median_ns_op":242929.418,"spread_pct":0.232},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=0.10)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":142,"median_rate":1856529696.299905,"min_rate":1855854665.155604,"max_rate":1856630164.535284,"median_gib_s":0.216129,"median_ns_op":282402.162,"spread_pct":0.042},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=0.50)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":695,"median_rate":9113108918.060261,"min_rate":9112870522.192661,"max_rate":9113384023.247898,"median_gib_s":1.060906,"median_ns_op":57531.190,"spread_pct":0.006},
+        {"name":"Bsc::apply_in_place (Unpacked 8,192b, p=0.10)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":null,"iters_per_round":5606,"median_rate":1148283741.027946,"min_rate":1148067699.176369,"max_rate":1148854061.629779,"median_gib_s":null,"median_ns_op":7134.125,"spread_pct":0.068},
+        {"name":"Bec::mask_into (64 KiB bits, e=1e-3 sparse)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":null,"iters_per_round":1237,"median_rate":16335620827.475100,"min_rate":16306302429.764925,"max_rate":16345276592.857595,"median_gib_s":null,"median_ns_op":32094.770,"spread_pct":0.239},
+        {"name":"Bec::mask_into (64 KiB bits, e=0.10 dense)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":null,"iters_per_round":97,"median_rate":1273586740.416721,"min_rate":1268548067.633133,"max_rate":1275441325.800556,"median_gib_s":null,"median_ns_op":411662.577,"spread_pct":0.541},
+        {"name":"BitLink GE Markov (MSB 8,192b, byte-erase)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":1024,"iters_per_round":601,"median_rate":123047015.337765,"min_rate":122883084.344971,"max_rate":123127977.903651,"median_gib_s":0.014325,"median_ns_op":66576.178,"spread_pct":0.199},
+        {"name":"PatternSampler::flip_bits (8,192b, t=16)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":null,"iters_per_round":39218,"median_rate":8036388164.771320,"min_rate":8027572720.972672,"max_rate":8039185573.489677,"median_gib_s":null,"median_ns_op":1019.363,"spread_pct":0.145},
+        {"name":"SymbolChannel::qsc (u8, q=256, 65,536 syms, p=0.05)","unit":"syms/s","units_per_iter":65536,"bytes_per_iter":65536,"iters_per_round":77,"median_rate":124890167.048053,"min_rate":124293717.958716,"max_rate":125924818.151880,"median_gib_s":0.116313,"median_ns_op":524749.078,"spread_pct":1.306},
+        {"name":"SymbolChannel::qsc (u16, q=65536, 65,536, p=0.05)","unit":"syms/s","units_per_iter":65536,"bytes_per_iter":131072,"iters_per_round":77,"median_rate":125905649.705250,"min_rate":125738345.928210,"max_rate":126659921.707505,"median_gib_s":0.234518,"median_ns_op":520516.753,"spread_pct":0.732},
+        {"name":"SymbolChannel::qsc (u128, q=2^100, 4,096, p=0.05)","unit":"syms/s","units_per_iter":4096,"bytes_per_iter":65536,"iters_per_round":1190,"median_rate":120668489.329658,"min_rate":120303584.500073,"max_rate":120743586.320638,"median_gib_s":1.798101,"median_ns_op":33944.239,"spread_pct":0.365},
+        {"name":"SymbolChannel::fixed_weight (RS n=255, t=16)","unit":"syms/s","units_per_iter":255,"bytes_per_iter":null,"iters_per_round":156470,"median_rate":984976217.301876,"min_rate":980559222.153605,"max_rate":985653499.990921,"median_gib_s":null,"median_ns_op":258.889,"spread_pct":0.517},
+        {"name":"BiAwgn::apply_into (f32 Box-Muller, 8,192b)","unit":"samps/s","units_per_iter":8192,"bytes_per_iter":32768,"iters_per_round":319,"median_rate":65252744.993376,"min_rate":65208822.602622,"max_rate":65330951.742383,"median_gib_s":0.243085,"median_ns_op":125542.611,"spread_pct":0.187},
+        {"name":"BiAwgn::with_noise_into (CRN reuse, 8,192b)","unit":"samps/s","units_per_iter":8192,"bytes_per_iter":32768,"iters_per_round":4059,"median_rate":831145188.341476,"min_rate":831087229.631253,"max_rate":831155513.734203,"median_gib_s":3.096257,"median_ns_op":9856.280,"spread_pct":0.008},
+        {"name":"RealAwgn::apply_into (f64 Box-Muller, 4,096d)","unit":"samps/s","units_per_iter":4096,"bytes_per_iter":32768,"iters_per_round":633,"median_rate":64783921.915321,"min_rate":64659860.322703,"max_rate":64844956.416689,"median_gib_s":0.482678,"median_ns_op":63225.564,"spread_pct":0.286},
+        {"name":"RealAwgn::with_noise_into (CRN reuse, 4,096d)","unit":"samps/s","units_per_iter":4096,"bytes_per_iter":32768,"iters_per_round":7255,"median_rate":742424431.315344,"min_rate":742318813.036502,"max_rate":742457467.538373,"median_gib_s":5.531493,"median_ns_op":5517.060,"spread_pct":0.019},
+        {"name":"PacketLink::sample_into (GE + uniform jitter)","unit":"pkts/s","units_per_iter":1,"bytes_per_iter":null,"iters_per_round":710706,"median_rate":17776051.406296,"min_rate":17755319.818152,"max_rate":17793389.026897,"median_gib_s":null,"median_ns_op":56.255,"spread_pct":0.214},
+        {"name":"DeliveryQueue (1,000-pkt batch submit+release)","unit":"pkts/s","units_per_iter":1000,"bytes_per_iter":null,"iters_per_round":345,"median_rate":8619239.546730,"min_rate":8591576.619058,"max_rate":8640689.764474,"median_gib_s":null,"median_ns_op":116019.516,"spread_pct":0.570},
+        {"name":"Channel::transmit (256 x 1 KiB, p=1e-3, no events)","unit":"bits/s","units_per_iter":2097152,"bytes_per_iter":262144,"iters_per_round":191,"median_rate":9978572909.933992,"min_rate":9938068615.878256,"max_rate":10011379684.310999,"median_gib_s":1.161659,"median_ns_op":210165.524,"spread_pct":0.735}
+      ]
+    },
+    {
+      "host": "Intel Core i5-1135G7",
+      "microarchitecture": "v4x",
+      "pinned_core": 3,
+      "os": "Linux 7.2.7-arch1-1 x86_64",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "results": [
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-4)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":9963,"median_rate":130571316077.827133,"min_rate":130289679977.870499,"max_rate":130689010234.686127,"median_gib_s":15.200502,"median_ns_op":4015.338,"spread_pct":0.306},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-3)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":948,"median_rate":12431263799.696352,"min_rate":12405077519.469812,"max_rate":12438262875.081083,"median_gib_s":1.447190,"median_ns_op":42174.956,"spread_pct":0.267},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=1e-2)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":100,"median_rate":1313485083.122736,"min_rate":1311516123.074609,"max_rate":1315390095.224581,"median_gib_s":0.152910,"median_ns_op":399157.940,"spread_pct":0.295},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=0.10)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":86,"median_rate":1133667586.255691,"min_rate":1133313365.962792,"max_rate":1134336937.414891,"median_gib_s":0.131976,"median_ns_op":462470.663,"spread_pct":0.090},
+        {"name":"Bsc::apply_in_place (LSB 64 KiB, p=0.50)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":65536,"iters_per_round":355,"median_rate":4647377601.677391,"min_rate":4646763237.055299,"max_rate":4648087775.179305,"median_gib_s":0.541026,"median_ns_op":112813.730,"spread_pct":0.029},
+        {"name":"Bsc::apply_in_place (Unpacked 8,192b, p=0.10)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":null,"iters_per_round":3459,"median_rate":708603912.058090,"min_rate":708328453.639930,"max_rate":708855041.925099,"median_gib_s":null,"median_ns_op":11560.760,"spread_pct":0.074},
+        {"name":"Bec::mask_into (64 KiB bits, e=1e-3 sparse)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":null,"iters_per_round":779,"median_rate":10196558124.088575,"min_rate":10186487534.420706,"max_rate":10206863163.649523,"median_gib_s":null,"median_ns_op":51418.135,"spread_pct":0.200},
+        {"name":"Bec::mask_into (64 KiB bits, e=0.10 dense)","unit":"bits/s","units_per_iter":524288,"bytes_per_iter":null,"iters_per_round":56,"median_rate":750198504.060623,"min_rate":736452216.612428,"max_rate":750472123.123924,"median_gib_s":null,"median_ns_op":698865.696,"spread_pct":1.869},
+        {"name":"BitLink GE Markov (MSB 8,192b, byte-erase)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":1024,"iters_per_round":319,"median_rate":65300841.638722,"min_rate":65289077.119669,"max_rate":65310034.650521,"median_gib_s":0.007602,"median_ns_op":125450.144,"spread_pct":0.032},
+        {"name":"PatternSampler::flip_bits (8,192b, t=16)","unit":"bits/s","units_per_iter":8192,"bytes_per_iter":null,"iters_per_round":26672,"median_rate":5457952534.999941,"min_rate":5453775094.633647,"max_rate":5474942276.158196,"median_gib_s":null,"median_ns_op":1500.929,"spread_pct":0.388},
+        {"name":"SymbolChannel::qsc (u8, q=256, 65,536 syms, p=0.05)","unit":"syms/s","units_per_iter":65536,"bytes_per_iter":65536,"iters_per_round":41,"median_rate":67100879.244134,"min_rate":67080135.639393,"max_rate":67117467.608101,"median_gib_s":0.062493,"median_ns_op":976678.707,"spread_pct":0.056},
+        {"name":"SymbolChannel::qsc (u16, q=65536, 65,536, p=0.05)","unit":"syms/s","units_per_iter":65536,"bytes_per_iter":131072,"iters_per_round":41,"median_rate":66701794.440759,"min_rate":66678952.048645,"max_rate":66717543.282679,"median_gib_s":0.124242,"median_ns_op":982522.293,"spread_pct":0.058},
+        {"name":"SymbolChannel::qsc (u128, q=2^100, 4,096, p=0.05)","unit":"syms/s","units_per_iter":4096,"bytes_per_iter":65536,"iters_per_round":626,"median_rate":63160356.959907,"min_rate":63121016.527388,"max_rate":64099696.595296,"median_gib_s":0.941163,"median_ns_op":64850.805,"spread_pct":1.550},
+        {"name":"SymbolChannel::fixed_weight (RS n=255, t=16)","unit":"syms/s","units_per_iter":255,"bytes_per_iter":null,"iters_per_round":85654,"median_rate":545815130.453614,"min_rate":525312199.921085,"max_rate":546752540.578693,"median_gib_s":null,"median_ns_op":467.191,"spread_pct":3.928},
+        {"name":"BiAwgn::apply_into (f32 Box-Muller, 8,192b)","unit":"samps/s","units_per_iter":8192,"bytes_per_iter":32768,"iters_per_round":197,"median_rate":40400132.098306,"min_rate":40365144.803114,"max_rate":40459023.838906,"median_gib_s":0.150502,"median_ns_op":202771.614,"spread_pct":0.232},
+        {"name":"BiAwgn::with_noise_into (CRN reuse, 8,192b)","unit":"samps/s","units_per_iter":8192,"bytes_per_iter":32768,"iters_per_round":2298,"median_rate":470593893.678698,"min_rate":470564356.292594,"max_rate":470628846.924805,"median_gib_s":1.753099,"median_ns_op":17407.791,"spread_pct":0.014},
+        {"name":"RealAwgn::apply_into (f64 Box-Muller, 4,096d)","unit":"samps/s","units_per_iter":4096,"bytes_per_iter":32768,"iters_per_round":391,"median_rate":40131427.659171,"min_rate":40097942.437174,"max_rate":40139040.616538,"median_gib_s":0.299002,"median_ns_op":102064.647,"spread_pct":0.102},
+        {"name":"RealAwgn::with_noise_into (CRN reuse, 4,096d)","unit":"samps/s","units_per_iter":4096,"bytes_per_iter":32768,"iters_per_round":3920,"median_rate":401523558.480131,"min_rate":401490335.630579,"max_rate":401550008.160386,"median_gib_s":2.991584,"median_ns_op":10201.145,"spread_pct":0.015},
+        {"name":"PacketLink::sample_into (GE + uniform jitter)","unit":"pkts/s","units_per_iter":1,"bytes_per_iter":null,"iters_per_round":366479,"median_rate":9173794.057574,"min_rate":9167146.645780,"max_rate":9182421.728022,"median_gib_s":null,"median_ns_op":109.006,"spread_pct":0.167},
+        {"name":"DeliveryQueue (1,000-pkt batch submit+release)","unit":"pkts/s","units_per_iter":1000,"bytes_per_iter":null,"iters_per_round":199,"median_rate":4991315.862858,"min_rate":4989427.803644,"max_rate":4994434.342915,"median_gib_s":null,"median_ns_op":200347.970,"spread_pct":0.100},
+        {"name":"Channel::transmit (256 x 1 KiB, p=1e-3, no events)","unit":"bits/s","units_per_iter":2097152,"bytes_per_iter":262144,"iters_per_round":115,"median_rate":6014299106.570179,"min_rate":5995125993.049832,"max_rate":6041865637.374697,"median_gib_s":0.700157,"median_ns_op":348694.330,"spread_pct":0.777}
+      ]
+    }
+  ]
+}
