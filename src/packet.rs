@@ -310,23 +310,23 @@ impl DeliveryParams {
         }
         match self.loss {
             LossModel::None | LossModel::Independent { .. } => {
-                if let InitialState::Fixed(idx) = self.initial
-                    && idx >= 1
-                {
-                    return Err(ConfigError::InitialStateOutOfRange {
-                        index: idx,
-                        states: 1,
-                    });
+                if let InitialState::Fixed(idx) = self.initial {
+                    if idx >= 1 {
+                        return Err(ConfigError::InitialStateOutOfRange {
+                            index: idx,
+                            states: 1,
+                        });
+                    }
                 }
             }
             LossModel::Correlated { .. } | LossModel::GilbertElliott(_) => {
-                if let InitialState::Fixed(idx) = self.initial
-                    && idx >= 2
-                {
-                    return Err(ConfigError::InitialStateOutOfRange {
-                        index: idx,
-                        states: 2,
-                    });
+                if let InitialState::Fixed(idx) = self.initial {
+                    if idx >= 2 {
+                        return Err(ConfigError::InitialStateOutOfRange {
+                            index: idx,
+                            states: 2,
+                        });
+                    }
                 }
             }
         }
@@ -860,13 +860,13 @@ impl<T> DeliveryQueue<T> {
             return Err(ChannelError::QueueClosed);
         }
         let send_time = validate_nonneg_time("send_time", send_time)?;
-        if let Some(w) = self.watermark
-            && send_time <= w
-        {
-            return Err(ChannelError::LateSubmission {
-                send_time,
-                watermark: w,
-            });
+        if let Some(w) = self.watermark {
+            if send_time <= w {
+                return Err(ChannelError::LateSubmission {
+                    send_time,
+                    watermark: w,
+                });
+            }
         }
         let seq = self.next_seq;
         let next = self

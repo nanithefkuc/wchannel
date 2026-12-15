@@ -850,16 +850,16 @@ impl BitLink {
             let erased_count =
                 apply_bernoulli_mask(bytes.len(), &mut erased, se, &mut self.erase_rng);
             bytes_erased = erased_count as u64;
-            if let Some(evts) = events.as_deref_mut()
-                && erased_count > 0
-            {
-                for (bi, &flag) in erased.iter().enumerate() {
-                    if flag {
-                        evts.push(Event::ByteErased {
-                            payload: payload_idx,
-                            copy_no,
-                            byte: bi,
-                        });
+            if erased_count > 0 {
+                if let Some(evts) = events.as_deref_mut() {
+                    for (bi, &flag) in erased.iter().enumerate() {
+                        if flag {
+                            evts.push(Event::ByteErased {
+                                payload: payload_idx,
+                                copy_no,
+                                byte: bi,
+                            });
+                        }
                     }
                 }
             }

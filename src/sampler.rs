@@ -416,36 +416,38 @@ impl CategoricalPair {
             }
 
             let word = rng.next_u64();
-            if e_res.is_none()
-                && let ExactProb::Frac {
+            if e_res.is_none() {
+                if let ExactProb::Frac {
                     m,
                     k,
                     lo_pos,
                     num_words,
                 } = self.erasure
-            {
-                let tw = ExactProb::threshold_word(m, k, lo_pos, w);
-                if word < tw {
-                    return CategoricalOutcome::Erased;
-                }
-                if word > tw || w + 1 >= num_words {
-                    e_res = Some(false);
+                {
+                    let tw = ExactProb::threshold_word(m, k, lo_pos, w);
+                    if word < tw {
+                        return CategoricalOutcome::Erased;
+                    }
+                    if word > tw || w + 1 >= num_words {
+                        e_res = Some(false);
+                    }
                 }
             }
-            if p_res.is_none()
-                && let ExactProb::Frac {
+            if p_res.is_none() {
+                if let ExactProb::Frac {
                     m,
                     k,
                     lo_pos,
                     num_words,
                 } = self.error
-            {
-                let comp = !word;
-                let tw = ExactProb::threshold_word(m, k, lo_pos, w);
-                if comp < tw {
-                    p_res = Some(true);
-                } else if comp > tw || w + 1 >= num_words {
-                    p_res = Some(false);
+                {
+                    let comp = !word;
+                    let tw = ExactProb::threshold_word(m, k, lo_pos, w);
+                    if comp < tw {
+                        p_res = Some(true);
+                    } else if comp > tw || w + 1 >= num_words {
+                        p_res = Some(false);
+                    }
                 }
             }
         }

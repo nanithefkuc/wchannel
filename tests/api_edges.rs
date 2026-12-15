@@ -1457,6 +1457,67 @@ fn additional_line_coverage() {
         }
     }
     assert!(true_cnt < 64);
+
+    // 7. Partial NetworkCopy/Retransmit Zero/Drop without events + multi-word 2^-70 CategoricalPair
+    //    + extended Pareto large-x draws.
+    let nc_mix_zero = Channel::builder(30)
+        .bit_memoryless(0.0, 0.5)
+        .erasure(ErasureHandling::Zero)
+        .build()
+        .unwrap()
+        .transmit_one(&[0xFFu8; 64])
+        .unwrap();
+    assert!(nc_mix_zero.stats().bytes_erased > 0);
+
+    let _ = Channel::builder(31)
+        .bit_memoryless(0.0, 1.0)
+        .erasure(ErasureHandling::Drop)
+        .delivery(DeliveryParams {
+            loss: LossModel::independent(0.5).unwrap(),
+            duplication: DuplicationMode::NetworkCopy,
+            dup_prob: 1.0,
+            dup_max_extra: 1,
+            ..Default::default()
+        })
+        .build()
+        .unwrap()
+        .transmit(&vec![vec![0u8; 4]; 32])
+        .unwrap();
+
+    let _ = Channel::builder(32)
+        .bit_memoryless(0.0, 1.0)
+        .erasure(ErasureHandling::Drop)
+        .delivery(DeliveryParams {
+            loss: LossModel::independent(0.5).unwrap(),
+            duplication: DuplicationMode::Retransmit,
+            dup_prob: 1.0,
+            dup_max_extra: 1,
+            ..Default::default()
+        })
+        .build()
+        .unwrap()
+        .transmit(&vec![vec![0u8; 4]; 32])
+        .unwrap();
+
+    let mut sc_tiny_2word =
+        SymbolChannel::mixed(key, 4, 2.0_f64.powi(-70), 2.0_f64.powi(-70)).unwrap();
+    let mut s32 = [0u8; 32];
+    let mut e32 = [false; 32];
+    let _ = sc_tiny_2word.apply_in_place(&mut s32, &mut e32).unwrap();
+
+    let mut pkt_pareto_256 = PacketLink::new(
+        key,
+        DeliveryParams {
+            jitter: 1e-300,
+            dist: JitterDist::Pareto { alpha: 1e-3 },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut p2_tmp = [CopyPlan::default(); 2];
+    for _ in 0..256 {
+        let _ = pkt_pareto_256.sample_into(0.0, &mut p2_tmp);
+    }
 }
 
 fn all_er_chain_clone() -> BitChannel {
