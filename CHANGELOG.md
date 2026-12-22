@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
 ### Added
 - **Constellations & modulation (`wchannel::observation`):** Zero-allocation unit-energy reference constellation table builders (`Labeling::{Natural, Gray}`, `pam_into`, `psk_into`, 3GPP TS 38.211 §5.1 nested-Gray `qam_into`) and stateless label/bit modulators (`modulate_into`, `modulate_bits_into`) over primitive `[f32; 2]` IQ tables.
 - **Complex AWGN, fading & per-block MMSE CSI (`wchannel::observation`, `wchannel::rng`, `wchannel::error`):** Added `ComplexAwgn` (`apply_into`, `apply_faded_into`, `with_noise_into`), faded `BiAwgn::{apply_faded_into, with_faded_noise_into}`, decoupled `FlatFading` (`FadingLaw::{Rayleigh, Rician}`, `Coherence::Block`, `with_csi_error` with `ConfigError::ActiveBlockReconfiguration`, `fill_into`, `fill_with_estimates_into`, `fill_amplitudes_into`), and `OrthogonalAwgn` for permutation-symmetric `q`-ary soft channels, appending `Domain::Fading` (`13`) and `Domain::CsiNoise` (`14`) while preserving frozen V1 streams `0..=12`.
