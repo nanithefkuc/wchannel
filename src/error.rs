@@ -219,6 +219,8 @@ pub enum ConfigError {
         /// Parameter name.
         parameter: &'static str,
     },
+    /// Attempted to change a fading generator's CSI error variance partway through a coherence block.
+    ActiveBlockReconfiguration,
 }
 
 impl fmt::Display for ConfigError {
@@ -284,6 +286,9 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::UnrepresentableScale { parameter } => {
                 write!(f, "computed `{parameter}` is not representable")
+            }
+            ConfigError::ActiveBlockReconfiguration => {
+                f.write_str("cannot change CSI error variance partway through a coherence block")
             }
         }
     }
@@ -365,6 +370,11 @@ pub enum ChannelError {
     },
     /// Queue was already closed by `drain_all`.
     QueueClosed,
+    /// Caller-supplied packet copy plan violated copy numbering, count, or timing invariants.
+    InvalidPlan {
+        /// Offending plan entry index (or `0` for an empty/oversized plan slice).
+        index: usize,
+    },
 }
 
 impl fmt::Display for ChannelError {
@@ -422,6 +432,9 @@ impl fmt::Display for ChannelError {
                 write!(f, "counter `{counter}` overflowed u64")
             }
             ChannelError::QueueClosed => f.write_str("delivery queue is closed after drain_all"),
+            ChannelError::InvalidPlan { index } => {
+                write!(f, "invalid packet copy plan at index {index}")
+            }
         }
     }
 }

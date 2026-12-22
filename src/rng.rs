@@ -133,8 +133,18 @@ pub enum Domain {
     PacketDuplication,
     /// Packet delivery delay jitter draws.
     PacketDelay,
-    /// Standardized Gaussian noise draws.
+    /// Standardized Gaussian noise draws (real, binary, complex, and orthogonal AWGN).
     Gaussian,
+    /// Complex Gaussian fading innovations (Rayleigh and Rician).
+    Fading,
+    /// Independent per-block CSI estimation error innovations.
+    CsiNoise,
+    /// Independent randomized erased-symbol fill draws (`ErasedFill::Distinct`).
+    ErasureFill,
+    /// Dev and benchmark source-payload generation, independent of all channel domains.
+    ///
+    /// Strictly for test/benchmark payload data; never use as a runtime wire-normative PRNG.
+    Source,
 }
 
 impl Domain {
@@ -153,6 +163,10 @@ impl Domain {
             Domain::PacketDuplication => 10,
             Domain::PacketDelay => 11,
             Domain::Gaussian => 12,
+            Domain::Fading => 13,
+            Domain::CsiNoise => 14,
+            Domain::ErasureFill => 15,
+            Domain::Source => 16,
         }
     }
 }
@@ -220,6 +234,22 @@ impl SimRng {
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
         self.core.next_u64()
+    }
+
+    /// Fill `dest` with deterministic bytes drawn from little-endian [`next_u64`](SimRng::next_u64) words.
+    ///
+    /// Consumes exactly `dest.len().div_ceil(8)` 64-bit words, writing little-endian bytes for
+    /// each full 8-byte chunk and discarding any unused high bytes of the final partial word.
+    pub fn fill_bytes(&mut self, dest: &mut [u8]) {
+        let mut chunks = dest.chunks_exact_mut(8);
+        for chunk in &mut chunks {
+            chunk.copy_from_slice(&self.next_u64().to_le_bytes());
+        }
+        let rem = chunks.into_remainder();
+        if !rem.is_empty() {
+            let tail = self.next_u64().to_le_bytes();
+            rem.copy_from_slice(&tail[..rem.len()]);
+        }
     }
 
     /// Uniform `f32` in `[0, 1)`: `(next_u32() >> 8) * 2^-24`.

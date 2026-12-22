@@ -7,7 +7,7 @@
 use core::num::NonZeroU128;
 
 use crate::error::{ChannelError, ConfigError, check_len};
-use crate::pattern::partial_fisher_yates;
+use crate::pattern::{partial_fisher_yates, validate_distinct_coords};
 use crate::rng::{Domain, SimRng, StreamKey};
 use crate::sampler::{CategoricalOutcome, CategoricalPair};
 
@@ -152,11 +152,26 @@ pub enum GroupEffect {
     EraseAll,
 }
 
+/// Policy controlling what value is written into erased symbol coordinates by
+/// [`SymbolChannel::fill_erased_in_place`] and [`SymbolChannel::fill_erased_at_in_place`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErasedFill<T> {
+    /// Leave erased coordinates holding their underlying symbol value (matches default behavior).
+    Keep,
+    /// Overwrite every erased coordinate with a fixed valid alphabet symbol `< q`.
+    Fixed(T),
+    /// Overwrite every erased coordinate with a uniformly chosen distinct valid symbol `!= current`,
+    /// drawn from `Domain::ErasureFill` without perturbing `Domain::SymbolReplacement`.
+    Distinct,
+}
+
 /// Stateless-per-symbol finite-alphabet substitution and erasure channel.
 ///
 /// Uses independent RNG domains for outcome decisions (`Domain::SymbolOutcome`),
-/// alternative replacements (`Domain::SymbolReplacement`), and exact support
-/// sampling (`Domain::PatternSupport`).
+/// alternative replacements (`Domain::SymbolReplacement`), exact support
+/// sampling (`Domain::PatternSupport`), and randomized erased-slot filling
+/// (`Domain::ErasureFill`).
 #[derive(Clone, Debug)]
 pub struct SymbolChannel {
     q: u128,
@@ -164,6 +179,7 @@ pub struct SymbolChannel {
     outcome_rng: SimRng,
     replace_rng: SimRng,
     support_rng: SimRng,
+    erased_fill_rng: SimRng,
 }
 
 impl SymbolChannel {
@@ -191,6 +207,7 @@ impl SymbolChannel {
             outcome_rng: key.rng(Domain::SymbolOutcome),
             replace_rng: key.rng(Domain::SymbolReplacement),
             support_rng: key.rng(Domain::PatternSupport),
+            erased_fill_rng: key.rng(Domain::ErasureFill),
         })
     }
 
@@ -325,19 +342,183 @@ impl SymbolChannel {
         }
 
         partial_fisher_yates(&mut self.support_rng, n, total, scratch);
-        let alt_bound = NonZeroU128::new(self.q - 1).expect("q >= 2");
-        // Sort or apply directly? Using ascending replacement order on errors is optional,
-        // wait: in fixed_weight, the first `errors` shuffled positions get substituted in
-        // support order (or sorted?). Wait: let's check what we want: keep it simple and
-        // deterministic in `scratch[..errors]` order (as selected by Fisher-Yates)!
-        for &pos in &scratch[..errors] {
-            symbols[pos] =
-                substitute_symbol(symbols[pos], self.q, alt_bound, &mut self.replace_rng);
-        }
+        // Apply substitutions in Fisher-Yates selection order (`scratch[..errors]`).
+        self.substitute_at_unchecked(symbols, &scratch[..errors]);
         for &pos in &scratch[errors..total] {
             erased[pos] = true;
         }
         Ok(SymbolCounts { errors, erasures })
+    }
+
+    /// Substitute each coordinate listed in `positions` in caller order using `Domain::SymbolReplacement`.
+    ///
+    /// Pre-validates all symbols `< q` and distinct in-range `positions` before mutating or
+    /// drawing randomness. Calling `PatternSampler::error_erasure_support_into` followed by
+    /// `substitute_at_in_place` reproduces [`fixed_weight_in_place`](Self::fixed_weight_in_place)
+    /// bit-for-bit. Running `substitute_at_in_place` on an all-zero buffer yields uniform
+    /// nonzero alphabet indices in `1..q` suitable for consumer finite-field addition.
+    ///
+    /// # Panics
+    /// Panics if any coordinate in `positions` is `>= symbols.len()` or repeated.
+    #[track_caller]
+    pub fn substitute_at_in_place<T: Symbol>(
+        &mut self,
+        symbols: &mut [T],
+        positions: &[usize],
+    ) -> Result<usize, ChannelError> {
+        validate_distinct_coords(
+            "SymbolChannel::substitute_at_in_place",
+            positions,
+            symbols.len(),
+        );
+        validate_symbols(symbols, self.q)?;
+        self.substitute_at_unchecked(symbols, positions);
+        Ok(positions.len())
+    }
+
+    /// Write caller-supplied replacement `values` into `symbols` at `positions` in caller order.
+    ///
+    /// Pre-validates all existing symbols and replacement `values` against `q` and verifies
+    /// `positions` are distinct and in-range before mutating. Returns the number of coordinates
+    /// whose value actually changed.
+    ///
+    /// # Panics
+    /// Panics if `positions.len() != values.len()`, or if any coordinate in `positions` is
+    /// `>= symbols.len()` or repeated.
+    #[track_caller]
+    pub fn set_at_in_place<T: Symbol>(
+        &self,
+        symbols: &mut [T],
+        positions: &[usize],
+        values: &[T],
+    ) -> Result<usize, ChannelError> {
+        check_len(
+            "SymbolChannel::set_at_in_place",
+            "values",
+            values.len(),
+            positions.len(),
+        );
+        validate_distinct_coords("SymbolChannel::set_at_in_place", positions, symbols.len());
+        validate_symbols(symbols, self.q)?;
+        validate_symbols(values, self.q)?;
+        let mut changed = 0usize;
+        for (&pos, &val) in positions.iter().zip(values.iter()) {
+            if symbols[pos] != val {
+                symbols[pos] = val;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Apply [`ErasedFill`] policy to every coordinate marked `true` in `erased`, in ascending order.
+    ///
+    /// Returns the number of erased coordinates whose underlying symbol value changed (hidden
+    /// erased-slot mutations, kept distinct from decoder-visible [`SymbolCounts::errors`]).
+    /// Pre-validates `symbols` and `ErasedFill::Fixed(v)` against `q` before mutating or advancing
+    /// `Domain::ErasureFill`.
+    ///
+    /// # Panics
+    /// Panics if `erased.len() != symbols.len()`.
+    #[track_caller]
+    pub fn fill_erased_in_place<T: Symbol>(
+        &mut self,
+        symbols: &mut [T],
+        erased: &[bool],
+        policy: ErasedFill<T>,
+    ) -> Result<usize, ChannelError> {
+        check_len(
+            "SymbolChannel::fill_erased_in_place",
+            "erased",
+            erased.len(),
+            symbols.len(),
+        );
+        validate_symbols(symbols, self.q)?;
+        if let ErasedFill::Fixed(val) = policy {
+            validate_symbols(&[val], self.q)?;
+        }
+        let mut changed = 0usize;
+        match policy {
+            ErasedFill::Keep => {}
+            ErasedFill::Fixed(val) => {
+                for (slot, &flag) in symbols.iter_mut().zip(erased.iter()) {
+                    if flag && *slot != val {
+                        *slot = val;
+                        changed += 1;
+                    }
+                }
+            }
+            ErasedFill::Distinct => {
+                let alt_bound = NonZeroU128::new(self.q - 1).expect("q >= 2");
+                for (slot, &flag) in symbols.iter_mut().zip(erased.iter()) {
+                    if flag {
+                        *slot =
+                            substitute_symbol(*slot, self.q, alt_bound, &mut self.erased_fill_rng);
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Apply [`ErasedFill`] policy to every coordinate listed in `positions`, in caller order.
+    ///
+    /// Returns the number of erased coordinates whose underlying symbol value changed.
+    /// Pre-validates `symbols`, `ErasedFill::Fixed(v)`, and distinct in-range `positions`
+    /// before mutating or advancing `Domain::ErasureFill`.
+    ///
+    /// # Panics
+    /// Panics if any coordinate in `positions` is `>= symbols.len()` or repeated.
+    #[track_caller]
+    pub fn fill_erased_at_in_place<T: Symbol>(
+        &mut self,
+        symbols: &mut [T],
+        positions: &[usize],
+        policy: ErasedFill<T>,
+    ) -> Result<usize, ChannelError> {
+        validate_distinct_coords(
+            "SymbolChannel::fill_erased_at_in_place",
+            positions,
+            symbols.len(),
+        );
+        validate_symbols(symbols, self.q)?;
+        if let ErasedFill::Fixed(val) = policy {
+            validate_symbols(&[val], self.q)?;
+        }
+        let mut changed = 0usize;
+        match policy {
+            ErasedFill::Keep => {}
+            ErasedFill::Fixed(val) => {
+                for &pos in positions {
+                    if symbols[pos] != val {
+                        symbols[pos] = val;
+                        changed += 1;
+                    }
+                }
+            }
+            ErasedFill::Distinct => {
+                let alt_bound = NonZeroU128::new(self.q - 1).expect("q >= 2");
+                for &pos in positions {
+                    symbols[pos] = substitute_symbol(
+                        symbols[pos],
+                        self.q,
+                        alt_bound,
+                        &mut self.erased_fill_rng,
+                    );
+                    changed += 1;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    fn substitute_at_unchecked<T: Symbol>(&mut self, symbols: &mut [T], positions: &[usize]) {
+        let alt_bound = NonZeroU128::new(self.q - 1).expect("q >= 2");
+        for &pos in positions {
+            symbols[pos] =
+                substitute_symbol(symbols[pos], self.q, alt_bound, &mut self.replace_rng);
+        }
     }
 
     /// Corrupt or erase whole groups (contiguous blocks or row-major columns) in place.
@@ -402,9 +583,7 @@ impl SymbolChannel {
             return Ok(SymbolCounts::default());
         }
 
-        // Track selected groups using `scratch[..group_count]` or direct checks; wait: what if
-        // `count == group_count` and caller passed a small `scratch`? Avoid indexing `scratch`
-        // when `count == group_count` or `Burst`!
+        // Skip touching `scratch` on full-group selection and contiguous burst ranges.
         let mut selected_errors = 0usize;
         let mut selected_erasures = 0usize;
 
@@ -419,9 +598,7 @@ impl SymbolChannel {
             }
             GroupSelection::Uniform { .. } => {
                 partial_fisher_yates(&mut self.support_rng, group_count, count, scratch);
-                // Sort selected group indices so membership check is O(log count) or fast scan,
-                // OR mark in `scratch`? Wait: `scratch` only needs `group_count` len; sorting
-                // `scratch[..count]` leaves `scratch` as a zero-alloc sorted list!
+                // Sort the selected prefix in place for zero-allocation O(log count) lookup.
                 scratch[..count].sort_unstable();
                 (None, true)
             }

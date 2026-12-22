@@ -595,7 +595,8 @@ pub(crate) struct AttemptPlan {
     pub(crate) network_dropped: u8,
 }
 
-/// Realization of a single logical copy returned by [`PacketLink::sample_into`].
+/// Realization of a single logical copy returned by [`PacketLink::sample_into`]
+/// or constructed for [`DeliveryQueue::submit_plan`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct CopyPlan {
@@ -607,6 +608,38 @@ pub struct CopyPlan {
     pub delay: f64,
     /// Computed arrival time (`send_time + delay`, or `0.0` when dropped).
     pub arrival: f64,
+}
+
+impl CopyPlan {
+    /// Construct a delivered copy plan at `send_time` with nonnegative finite `delay`.
+    ///
+    /// Computes `arrival = send_time + delay`, returning [`ChannelError::InvalidTime`]
+    /// for negative/nonfinite inputs or [`ChannelError::TimeOverflow`] if `arrival` overflows.
+    pub fn delivered(copy_no: u8, send_time: f64, delay: f64) -> Result<Self, ChannelError> {
+        let send_time = validate_nonneg_time("send_time", send_time)?;
+        let delay = validate_nonneg_time("delay", delay)?;
+        let arrival = normalize_zero(send_time + delay);
+        if !arrival.is_finite() {
+            return Err(ChannelError::TimeOverflow { seq: 0, copy_no });
+        }
+        Ok(Self {
+            copy_no,
+            dropped: false,
+            delay,
+            arrival,
+        })
+    }
+
+    /// Construct a dropped copy plan (`delay == 0.0`, `arrival == 0.0`).
+    #[must_use]
+    pub const fn dropped(copy_no: u8) -> Self {
+        Self {
+            copy_no,
+            dropped: true,
+            delay: 0.0,
+            arrival: 0.0,
+        }
+    }
 }
 
 /// Counts summarizing one [`PacketLink::sample_into`] realization.
@@ -759,6 +792,16 @@ struct PendingItem<T> {
     payload: Arc<T>,
 }
 
+impl<T> Clone for PendingItem<T> {
+    fn clone(&self) -> Self {
+        Self {
+            send_time: self.send_time,
+            seq: self.seq,
+            payload: Arc::clone(&self.payload),
+        }
+    }
+}
+
 impl<T> PartialEq for PendingItem<T> {
     fn eq(&self, other: &Self) -> bool {
         self.send_time == other.send_time && self.seq == other.seq
@@ -790,6 +833,19 @@ struct ReadyItem<T> {
     payload: Arc<T>,
 }
 
+impl<T> Clone for ReadyItem<T> {
+    fn clone(&self) -> Self {
+        Self {
+            arrival: self.arrival,
+            seq: self.seq,
+            copy_no: self.copy_no,
+            send_time: self.send_time,
+            delay: self.delay,
+            payload: Arc::clone(&self.payload),
+        }
+    }
+}
+
 impl<T> PartialEq for ReadyItem<T> {
     fn eq(&self, other: &Self) -> bool {
         self.arrival == other.arrival && self.seq == other.seq && self.copy_no == other.copy_no
@@ -819,6 +875,9 @@ impl<T> Ord for ReadyItem<T> {
 /// under [`advance_to`](DeliveryQueue::advance_to) / [`drain_all`](DeliveryQueue::drain_all),
 /// ensuring future scheduled retransmissions never evolve packet Markov state out of
 /// chronological transmission order.
+///
+/// `Clone` performs an in-process simulation-state snapshot sharing immutable `Arc<T>`
+/// payloads without requiring `T: Clone` (heap structures are cloned).
 pub struct DeliveryQueue<T> {
     link: PacketLink,
     pending: BinaryHeap<Reverse<PendingItem<T>>>,
@@ -826,6 +885,19 @@ pub struct DeliveryQueue<T> {
     watermark: Option<f64>,
     next_seq: u64,
     closed: bool,
+}
+
+impl<T> Clone for DeliveryQueue<T> {
+    fn clone(&self) -> Self {
+        Self {
+            link: self.link.clone(),
+            pending: self.pending.clone(),
+            ready: self.ready.clone(),
+            watermark: self.watermark,
+            next_seq: self.next_seq,
+            closed: self.closed,
+        }
+    }
 }
 
 impl<T> DeliveryQueue<T> {
@@ -879,6 +951,76 @@ impl<T> DeliveryQueue<T> {
             seq,
             payload: Arc::new(payload),
         }));
+        Ok(seq)
+    }
+
+    /// Submit `payload` at `send_time` with caller-prescribed copy realizations `plans`,
+    /// returning its monotonic `seq`.
+    ///
+    /// Enforces queue closure, `send_time` validity, causal `send_time > watermark`, and
+    /// copy-plan invariants (nonempty, `<= 1 + MAX_EXTRA_COPIES`, contiguous `copy_no == 0..len`,
+    /// `dropped => delay == 0.0 && arrival == 0.0`, `!dropped => delay >= 0.0 && arrival == send_time + delay`)
+    /// transactionally before mutating queue state. Prescribed submissions consume zero stochastic
+    /// RNG draws and perform zero packet Markov state transitions.
+    pub fn submit_plan(
+        &mut self,
+        payload: T,
+        send_time: f64,
+        plans: &[CopyPlan],
+    ) -> Result<u64, ChannelError> {
+        if self.closed {
+            return Err(ChannelError::QueueClosed);
+        }
+        let send_time = validate_nonneg_time("send_time", send_time)?;
+        if let Some(w) = self.watermark {
+            if send_time <= w {
+                return Err(ChannelError::LateSubmission {
+                    send_time,
+                    watermark: w,
+                });
+            }
+        }
+        if plans.is_empty() || plans.len() > 1 + usize::from(MAX_EXTRA_COPIES) {
+            return Err(ChannelError::InvalidPlan { index: 0 });
+        }
+        for (index, plan) in plans.iter().enumerate() {
+            if usize::from(plan.copy_no) != index {
+                return Err(ChannelError::InvalidPlan { index });
+            }
+            if plan.dropped {
+                if plan.delay != 0.0 || plan.arrival != 0.0 {
+                    return Err(ChannelError::InvalidPlan { index });
+                }
+            } else {
+                if !plan.delay.is_finite() || plan.delay < 0.0 || !plan.arrival.is_finite() {
+                    return Err(ChannelError::InvalidPlan { index });
+                }
+                let expected = normalize_zero(send_time + plan.delay);
+                if !expected.is_finite() || normalize_zero(plan.arrival) != expected {
+                    return Err(ChannelError::InvalidPlan { index });
+                }
+            }
+        }
+        let seq = self.next_seq;
+        let next = self
+            .next_seq
+            .checked_add(1)
+            .ok_or(ChannelError::CounterOverflow { counter: "seq" })?;
+        self.next_seq = next;
+
+        let shared = Arc::new(payload);
+        for plan in plans {
+            if !plan.dropped {
+                self.ready.push(Reverse(ReadyItem {
+                    arrival: OrdTime(normalize_zero(plan.arrival)),
+                    seq,
+                    copy_no: plan.copy_no,
+                    send_time,
+                    delay: normalize_zero(plan.delay),
+                    payload: Arc::clone(&shared),
+                }));
+            }
+        }
         Ok(seq)
     }
 

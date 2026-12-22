@@ -7,12 +7,21 @@ use std::cell::Cell;
 use std::hint::black_box;
 
 use wchannel::InitialState;
-use wchannel::binary::{Bec, BitChannel, BitLink, Bits, BitsMut, Bsc, ErasureUnit, GEParams};
-use wchannel::observation::{BiAwgn, RealAwgn, add_scaled_noise_into, bpsk_with_noise_into};
+use wchannel::binary::{
+    Bec, BitChannel, BitLink, Bits, BitsMut, Bsc, ErasureUnit, GEParams, erase_at_into,
+    flip_at_in_place,
+};
+use wchannel::observation::{
+    BiAwgn, Coherence, ComplexAwgn, FadingLaw, FlatFading, Labeling, OrthogonalAwgn, RealAwgn,
+    add_scaled_noise_into, bpsk_with_noise_into, modulate_bits_into, modulate_into, pam_into,
+    psk_into, qam_into,
+};
 use wchannel::packet::{CopyPlan, DeliveryParams, LossModel, PacketLink};
-use wchannel::pattern::PatternSampler;
+use wchannel::pattern::{
+    PatternSampler, first_combination, mask_to_support_into, next_combination,
+};
 use wchannel::rng::{Domain, Seed};
-use wchannel::symbol::{GroupEffect, GroupSelection, Groups, SymbolChannel};
+use wchannel::symbol::{ErasedFill, GroupEffect, GroupSelection, Groups, SymbolChannel};
 
 thread_local! {
     static ALLOC_CALLS: Cell<usize> = const { Cell::new(0) };
@@ -148,6 +157,42 @@ fn steady_state_reusable_paths_allocate_zero_bytes() {
     let mut rx64 = vec![0.0_f64; 129];
     let mut bi_awgn = BiAwgn::from_eb_n0_db(key, 2.0, 0.5).unwrap();
     let mut real_awgn = RealAwgn::new(key, 0.3).unwrap();
+    let mut complex_awgn = ComplexAwgn::from_es_n0_db(key, 6.0).unwrap();
+    let mut fading = FlatFading::new(
+        key,
+        FadingLaw::Rician { k_factor: 3.0 },
+        Coherence::Block {
+            len: NonZeroU64::new(4).unwrap(),
+        },
+    )
+    .unwrap()
+    .with_csi_error(0.05)
+    .unwrap();
+    let mut ortho = OrthogonalAwgn::new(key, 5, 0.4).unwrap();
+    let mut pam4 = [[0.0_f32; 2]; 4];
+    let mut psk8 = [[0.0_f32; 2]; 8];
+    let mut qam16 = [[0.0_f32; 2]; 16];
+    qam_into(&mut qam16).unwrap();
+    let syms_u8 = vec![3u8; 64];
+    let mut tx_iq = vec![[0.0_f32; 2]; 64];
+    let mut rx_iq = vec![[0.0_f32; 2]; 64];
+    let mut h_iq = vec![[0.0_f32; 2]; 64];
+    let mut hat_iq = vec![[0.0_f32; 2]; 64];
+    let z_iq = vec![[0.0_f32; 2]; 64];
+    let mut amps = vec![1.0_f32; n_bits];
+    let bits_qam16 = vec![0u8; 64 * 4];
+    let mut ortho_rx = vec![0.0_f32; 64 * 5];
+    let ortho_z = vec![0.0_f32; 64 * 5];
+    let mut src_rng = key.rng(Domain::Source);
+    let mut src_bytes = [0u8; 37];
+    let mut err_sel = [0usize; 5];
+    let mut era_sel = [0usize; 4];
+    let subset: Vec<usize> = (0..32).map(|i| i * 2 + 1).collect();
+    let mut sub_sel = [0usize; 6];
+    let mut sparse_sel = [0u64; 16];
+    let mut mask_out = [0usize; 64];
+    let mut comb = [0usize; 3];
+    let fixed_vals = [1u8, 2, 3, 4, 5];
 
     assert_zero_alloc("SimRng primitives", || {
         black_box(rng.bernoulli(0.125).unwrap());
@@ -155,6 +200,7 @@ fn steady_state_reusable_paths_allocate_zero_bytes() {
         black_box(rng.below_u128(NonZeroU128::new(u128::MAX).unwrap()));
         rng.fill_standard_normal_f32(&mut z32);
         rng.fill_standard_normal_f64(&mut z64);
+        src_rng.fill_bytes(&mut src_bytes);
     });
     assert_zero_alloc("BSC clean/sparse/dense", || {
         bsc_clean
@@ -186,6 +232,14 @@ fn steady_state_reusable_paths_allocate_zero_bytes() {
     });
     assert_zero_alloc("PatternSampler", || {
         pat.support_into(n_bits, &mut pat_sel, &mut pat_scratch);
+        pat.error_erasure_support_into(64, &mut err_sel, &mut era_sel, &mut pat_scratch);
+        pat.support_in_subset_into(&subset, &mut sub_sel, &mut pat_scratch);
+        pat.sparse_support_into(1u64 << 24, &mut sparse_sel);
+        black_box(mask_to_support_into(&sym_er, &mut mask_out));
+        first_combination(&mut comb, 16);
+        black_box(next_combination(&mut comb, 16));
+        flip_at_in_place(BitsMut::lsb(&mut out_packed, n_bits), &err_sel).unwrap();
+        erase_at_into(Bits::unpacked(&in_unpacked), &era_sel, &mut opt_bits).unwrap();
         pat.flip_bits_in_place(BitsMut::lsb(&mut out_packed, n_bits), 16, &mut pat_scratch)
             .unwrap();
         pat.erase_bits_into(
@@ -196,25 +250,42 @@ fn steady_state_reusable_paths_allocate_zero_bytes() {
         )
         .unwrap();
     });
-    assert_zero_alloc("SymbolChannel mixed, fixed_weight, grouped", || {
-        sym_u8.apply_into(&in_u8, &mut out_u8, &mut sym_er).unwrap();
-        sym_u8
-            .fixed_weight_in_place(&mut out_u8, 5, 4, &mut sym_er, &mut sym_scratch)
-            .unwrap();
-        sym_u8
-            .grouped_in_place(
-                &mut out_u8,
-                Groups::Columns { rows: 8, cols: 8 },
-                GroupSelection::Uniform { count: 2 },
-                GroupEffect::SubstituteAll,
-                &mut sym_er,
-                &mut sym_scratch,
-            )
-            .unwrap();
-        sym_u128.apply_in_place(&mut out_u128, &mut sym_er).unwrap();
-    });
-    assert_zero_alloc("PacketLink sample_into", || {
+    assert_zero_alloc(
+        "SymbolChannel mixed, fixed_weight, grouped, prescribed, ErasedFill",
+        || {
+            sym_u8.apply_into(&in_u8, &mut out_u8, &mut sym_er).unwrap();
+            sym_u8
+                .fixed_weight_in_place(&mut out_u8, 5, 4, &mut sym_er, &mut sym_scratch)
+                .unwrap();
+            sym_u8
+                .substitute_at_in_place(&mut out_u8, &err_sel)
+                .unwrap();
+            sym_u8
+                .set_at_in_place(&mut out_u8, &err_sel, &fixed_vals)
+                .unwrap();
+            sym_u8
+                .fill_erased_in_place(&mut out_u8, &sym_er, ErasedFill::Distinct)
+                .unwrap();
+            sym_u8
+                .fill_erased_at_in_place(&mut out_u8, &era_sel, ErasedFill::Fixed(0))
+                .unwrap();
+            sym_u8
+                .grouped_in_place(
+                    &mut out_u8,
+                    Groups::Columns { rows: 8, cols: 8 },
+                    GroupSelection::Uniform { count: 2 },
+                    GroupEffect::SubstituteAll,
+                    &mut sym_er,
+                    &mut sym_scratch,
+                )
+                .unwrap();
+            sym_u128.apply_in_place(&mut out_u128, &mut sym_er).unwrap();
+        },
+    );
+    assert_zero_alloc("PacketLink sample_into & CopyPlan", || {
         black_box(pkt.sample_into(12.5, &mut plans).unwrap());
+        black_box(CopyPlan::delivered(0, 12.5, 1.25).unwrap());
+        black_box(CopyPlan::dropped(1));
     });
     assert_zero_alloc("Observation BiAwgn / RealAwgn / deterministic", || {
         bi_awgn
@@ -229,4 +300,34 @@ fn steady_state_reusable_paths_allocate_zero_bytes() {
         real_awgn.with_noise_into(&in64, &z64, &mut rx64).unwrap();
         add_scaled_noise_into(&in64, &z64, 0.25, &mut rx64).unwrap();
     });
+    assert_zero_alloc(
+        "Observation constellations, ComplexAwgn, FlatFading, faded BiAwgn, OrthogonalAwgn",
+        || {
+            pam_into(Labeling::Gray, &mut pam4).unwrap();
+            psk_into(Labeling::Gray, &mut psk8).unwrap();
+            qam_into(&mut qam16).unwrap();
+            modulate_into(&qam16, &syms_u8, &mut tx_iq).unwrap();
+            modulate_bits_into(&qam16, Bits::unpacked(&bits_qam16), &mut tx_iq).unwrap();
+            fading.fill_into(&mut h_iq);
+            fading.fill_with_estimates_into(&mut h_iq, &mut hat_iq);
+            fading.fill_amplitudes_into(&mut amps);
+            bi_awgn
+                .apply_faded_into(Bits::unpacked(&in_unpacked), &amps, &mut rx32)
+                .unwrap();
+            bi_awgn
+                .with_faded_noise_into(Bits::unpacked(&in_unpacked), &amps, &z32_bits, &mut rx32)
+                .unwrap();
+            complex_awgn.apply_into(&tx_iq, &mut rx_iq).unwrap();
+            complex_awgn
+                .apply_faded_into(&tx_iq, &h_iq, &mut rx_iq)
+                .unwrap();
+            complex_awgn
+                .with_noise_into(&tx_iq, Some(&h_iq), &z_iq, &mut rx_iq)
+                .unwrap();
+            ortho.apply_into(&syms_u8, &mut ortho_rx).unwrap();
+            ortho
+                .with_noise_into(&syms_u8, &ortho_z, &mut ortho_rx)
+                .unwrap();
+        },
+    );
 }

@@ -1,11 +1,15 @@
-//! Deterministic SNR conversions and high-accuracy analytical BER helpers.
+//! Deterministic SNR conversions and high-accuracy analytical BER/SER helpers.
 //!
 //! Covers rate-aware coded BPSK conversions (`sigma_from_eb_n0_db`,
-//! `variance_from_eb_n0_db`), power-based real-vector AWGN scaling
-//! (`sigma_from_snr_linear`), Cody rational `CALERF` AWGN BER (`bpsk_ber_awgn`),
-//! and overflow-safe dual-branch Rayleigh BER (`bpsk_ber_rayleigh`).
+//! `variance_from_eb_n0_db`), symbol-energy and arbitrary spectral-efficiency
+//! conversions (`es_n0_db_from_eb_n0_db`, `sigma_from_es_n0_db`,
+//! `variance_from_es_n0_db`, `sigma_from_eb_n0_db_with_efficiency`,
+//! `variance_from_eb_n0_db_with_efficiency`), power-based real-vector AWGN
+//! scaling (`sigma_from_snr_linear`), Cody rational `CALERF` AWGN BER/SER
+//! (`bpsk_ber_awgn`, `pam_ser_awgn`, `qam_ser_awgn`), and overflow-safe
+//! dual-branch Rayleigh BER (`bpsk_ber_rayleigh`).
 
-use core::f64::consts::LN_10;
+use core::f64::consts::{LN_2, LN_10};
 
 use crate::error::ConfigError;
 
@@ -135,6 +139,150 @@ pub fn variance_from_eb_n0_db(eb_n0_db: f64, code_rate: f64) -> Result<f64, Conf
     }
 }
 
+/// Convert `Eb/N0` (dB) to `Es/N0` (dB) for any positive spectral efficiency `bits_per_symbol`.
+///
+/// Computes `eb_n0_db + 10 * log10(bits_per_symbol)` where `bits_per_symbol = R * log2(M)`
+/// may exceed `1.0` for higher-order modulations or non-binary codes.
+pub fn es_n0_db_from_eb_n0_db(eb_n0_db: f64, bits_per_symbol: f64) -> Result<f64, ConfigError> {
+    if !eb_n0_db.is_finite() {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "eb_n0_db",
+            value: eb_n0_db,
+        });
+    }
+    if !bits_per_symbol.is_finite() || bits_per_symbol <= 0.0 {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "bits_per_symbol",
+            value: bits_per_symbol,
+        });
+    }
+    Ok(eb_n0_db + 10.0 * bits_per_symbol.log10())
+}
+
+/// Per-real-dimension noise standard deviation `sigma = sqrt(N0 / 2)` for unit-energy symbols (`Es = 1`) at `es_n0_db`.
+///
+/// Computes `10^(-es_n0_db / 20) / sqrt(2)` with a log-domain fallback.
+/// Applies uniformly to 1D real (BPSK/PAM), 2D complex (PSK/QAM), and `q`-D orthogonal AWGN.
+pub fn sigma_from_es_n0_db(es_n0_db: f64) -> Result<f64, ConfigError> {
+    if !es_n0_db.is_finite() {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "es_n0_db",
+            value: es_n0_db,
+        });
+    }
+    let num = 10.0_f64.powf(-es_n0_db / 20.0);
+    let den = core::f64::consts::SQRT_2;
+    let direct = if num.is_finite() && num > 0.0 {
+        num / den
+    } else {
+        let log_sigma = (-es_n0_db / 20.0) * LN_10 - 0.5 * LN_2;
+        log_sigma.exp()
+    };
+    if direct.is_finite() && direct > 0.0 {
+        Ok(direct)
+    } else {
+        Err(ConfigError::UnrepresentableScale { parameter: "sigma" })
+    }
+}
+
+/// Per-real-dimension noise variance `sigma^2 = N0 / 2` for unit-energy symbols (`Es = 1`) at `es_n0_db`.
+///
+/// Computes `10^(-es_n0_db / 10) / 2` with a log-domain fallback.
+pub fn variance_from_es_n0_db(es_n0_db: f64) -> Result<f64, ConfigError> {
+    if !es_n0_db.is_finite() {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "es_n0_db",
+            value: es_n0_db,
+        });
+    }
+    let num = 10.0_f64.powf(-es_n0_db / 10.0);
+    let direct = if num.is_finite() && num > 0.0 {
+        num * 0.5
+    } else {
+        let log_var = (-es_n0_db / 10.0) * LN_10 - LN_2;
+        log_var.exp()
+    };
+    if direct.is_finite() && direct > 0.0 {
+        Ok(direct)
+    } else {
+        Err(ConfigError::UnrepresentableScale {
+            parameter: "variance",
+        })
+    }
+}
+
+/// Per-real-dimension noise standard deviation `sigma = sqrt(N0 / 2)` at `eb_n0_db` and arbitrary
+/// positive spectral efficiency `bits_per_symbol` (`R * log2(M)`, which may exceed `1.0`).
+///
+/// Computes `10^(-eb_n0_db / 20) / sqrt(2 * bits_per_symbol)` with an overflow-safe log-domain fallback.
+pub fn sigma_from_eb_n0_db_with_efficiency(
+    eb_n0_db: f64,
+    bits_per_symbol: f64,
+) -> Result<f64, ConfigError> {
+    if !eb_n0_db.is_finite() {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "eb_n0_db",
+            value: eb_n0_db,
+        });
+    }
+    if !bits_per_symbol.is_finite() || bits_per_symbol <= 0.0 {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "bits_per_symbol",
+            value: bits_per_symbol,
+        });
+    }
+    let num = 10.0_f64.powf(-eb_n0_db / 20.0);
+    let den = (2.0 * bits_per_symbol).sqrt();
+    let direct = if num.is_finite() && num > 0.0 && den.is_finite() && den > 0.0 {
+        num / den
+    } else {
+        let log_sigma = (-eb_n0_db / 20.0) * LN_10 - 0.5 * (LN_2 + bits_per_symbol.ln());
+        log_sigma.exp()
+    };
+    if direct.is_finite() && direct > 0.0 {
+        Ok(direct)
+    } else {
+        Err(ConfigError::UnrepresentableScale { parameter: "sigma" })
+    }
+}
+
+/// Per-real-dimension noise variance `sigma^2 = N0 / 2` at `eb_n0_db` and arbitrary
+/// positive spectral efficiency `bits_per_symbol` (`R * log2(M)`, which may exceed `1.0`).
+///
+/// Computes `10^(-eb_n0_db / 10) / (2 * bits_per_symbol)` with an overflow-safe log-domain fallback.
+pub fn variance_from_eb_n0_db_with_efficiency(
+    eb_n0_db: f64,
+    bits_per_symbol: f64,
+) -> Result<f64, ConfigError> {
+    if !eb_n0_db.is_finite() {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "eb_n0_db",
+            value: eb_n0_db,
+        });
+    }
+    if !bits_per_symbol.is_finite() || bits_per_symbol <= 0.0 {
+        return Err(ConfigError::InvalidParameter {
+            parameter: "bits_per_symbol",
+            value: bits_per_symbol,
+        });
+    }
+    let num = 10.0_f64.powf(-eb_n0_db / 10.0);
+    let den = 2.0 * bits_per_symbol;
+    let direct = if num.is_finite() && num > 0.0 && den.is_finite() && den > 0.0 {
+        num / den
+    } else {
+        let log_var = (-eb_n0_db / 10.0) * LN_10 - (LN_2 + bits_per_symbol.ln());
+        log_var.exp()
+    };
+    if direct.is_finite() && direct > 0.0 {
+        Ok(direct)
+    } else {
+        Err(ConfigError::UnrepresentableScale {
+            parameter: "variance",
+        })
+    }
+}
+
 /// Noise standard deviation `sigma = sqrt(signal_power) / sqrt(snr_linear)` for real vectors.
 ///
 /// Roots numerator and denominator separately so extreme ratios (such as
@@ -184,6 +332,84 @@ pub fn bpsk_ber_awgn(eb_n0_db: f64) -> f64 {
         return 0.0;
     }
     0.5 * erfc_cody(x)
+}
+
+/// Exact uncoded `M`-PAM symbol-error rate over AWGN at `es_n0_db` (Es/N0 in dB):
+/// `((M - 1) / M) * erfc(sqrt(3 * gamma_s / (M^2 - 1)))`.
+///
+/// Validates `order >= 2`. Handles `NaN`, `-inf` (returns `(M - 1) / M`), and
+/// `+inf` (returns `0.0`) consistently with [`bpsk_ber_awgn`].
+pub fn pam_ser_awgn(order: usize, es_n0_db: f64) -> Result<f64, ConfigError> {
+    if order < 2 {
+        return Err(ConfigError::InvalidAlphabet { q: order as u128 });
+    }
+    if es_n0_db.is_nan() {
+        return Ok(f64::NAN);
+    }
+    let m = order as f64;
+    let coeff = (order - 1) as f64 / m;
+    if es_n0_db == f64::NEG_INFINITY {
+        return Ok(coeff);
+    }
+    if es_n0_db == f64::INFINITY {
+        return Ok(0.0);
+    }
+    // x = sqrt(3 * gamma_s / (M^2 - 1)) = 10^(es_n0_db / 20) * sqrt(3 / ((M - 1)(M + 1)))
+    let denom_sqrt = ((m - 1.0) * (m + 1.0)).sqrt();
+    let factor = 3.0_f64.sqrt() / denom_sqrt;
+    let scale = 10.0_f64.powf(es_n0_db / 20.0);
+    let x = if scale.is_finite() && scale > 0.0 {
+        scale * factor
+    } else {
+        let log_x = (es_n0_db / 20.0) * LN_10 + factor.ln();
+        if log_x >= 28.0_f64.ln() {
+            return Ok(0.0);
+        }
+        log_x.exp()
+    };
+    if !x.is_finite() || x >= 28.0 {
+        return Ok(0.0);
+    }
+    Ok(coeff * erfc_cody(x))
+}
+
+/// Exact uncoded square `M`-QAM symbol-error rate over AWGN at `es_n0_db` (Es/N0 in dB):
+/// `p * (2 - p)` where `p = (1 - 1 / sqrt(M)) * erfc(sqrt(3 * gamma_s / (2 * (M - 1))))`.
+///
+/// Validates square power-of-four `order >= 4` (`4, 16, 64, 256, ...`).
+/// Uses the cancellation-free form `p * (2 - p)` and handles `NaN`, `-inf`, and `+inf`.
+pub fn qam_ser_awgn(order: usize, es_n0_db: f64) -> Result<f64, ConfigError> {
+    if order < 4 || !order.is_power_of_two() || (order.trailing_zeros() % 2 != 0) {
+        return Err(ConfigError::InvalidAlphabet { q: order as u128 });
+    }
+    if es_n0_db.is_nan() {
+        return Ok(f64::NAN);
+    }
+    let l = 1usize << (order.trailing_zeros() / 2);
+    let coeff = (l - 1) as f64 / (l as f64);
+    if es_n0_db == f64::NEG_INFINITY {
+        return Ok(coeff * (2.0 - coeff));
+    }
+    if es_n0_db == f64::INFINITY {
+        return Ok(0.0);
+    }
+    // x = sqrt(3 * gamma_s / (2 * (M - 1))) = 10^(es_n0_db / 20) * sqrt(3 / (2 * (M - 1)))
+    let factor = (3.0 / (2.0 * (order - 1) as f64)).sqrt();
+    let scale = 10.0_f64.powf(es_n0_db / 20.0);
+    let x = if scale.is_finite() && scale > 0.0 {
+        scale * factor
+    } else {
+        let log_x = (es_n0_db / 20.0) * LN_10 + factor.ln();
+        if log_x >= 28.0_f64.ln() {
+            return Ok(0.0);
+        }
+        log_x.exp()
+    };
+    if !x.is_finite() || x >= 28.0 {
+        return Ok(0.0);
+    }
+    let p = coeff * erfc_cody(x);
+    Ok(p * (2.0 - p))
 }
 
 /// Average uncoded BPSK bit-error rate over Rayleigh fading at `average_eb_n0_db`.

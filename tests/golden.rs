@@ -2,7 +2,11 @@ use core::num::{NonZeroU64, NonZeroU128};
 use rand::{RngCore, SeedableRng};
 use rand_chacha::ChaCha12Rng;
 use wchannel::binary::{BitChannel, BitLink, Bits, BitsMut, Bsc, ErasureUnit};
+use wchannel::observation::{
+    BiAwgn, Coherence, ComplexAwgn, FadingLaw, FlatFading, OrthogonalAwgn,
+};
 use wchannel::packet::{DeliveryParams, JitterDist, LossModel, PacketLink};
+use wchannel::pattern::PatternSampler;
 use wchannel::rng::{Domain, FrameAddress, SamplerVersion, Seed};
 use wchannel::symbol::SymbolChannel;
 use wchannel::{Channel, ErasureHandling, InitialState};
@@ -58,6 +62,10 @@ fn v1_seed_derivation_and_raw_words_match_reference() {
         (Domain::PacketDuplication, 10),
         (Domain::PacketDelay, 11),
         (Domain::Gaussian, 12),
+        (Domain::Fading, 13),
+        (Domain::CsiNoise, 14),
+        (Domain::ErasureFill, 15),
+        (Domain::Source, 16),
     ];
     let seed = Seed::new(0xDEAD_BEEF_CAFE_BABE);
     let stream_key = seed.stream(17);
@@ -390,4 +398,183 @@ fn gaussian_box_muller_f32_f64_spare_and_composed_replay() {
     );
     assert_eq!(d1, d2);
     assert_eq!(e1, e2);
+
+    // Deterministic replay for ComplexAwgn, FlatFading (+ MMSE CSI), faded BiAwgn, and OrthogonalAwgn.
+    let mut ca1 = ComplexAwgn::from_es_n0_db(key, 6.0).unwrap();
+    let mut ca2 = ComplexAwgn::from_es_n0_db(key, 6.0).unwrap();
+    let tx = [[1.0_f32, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+    let mut rca1 = [[0.0_f32; 2]; 4];
+    let mut rca2 = [[0.0_f32; 2]; 4];
+    ca1.apply_into(&tx, &mut rca1).unwrap();
+    ca2.apply_into(&tx, &mut rca2).unwrap();
+    assert_eq!(rca1, rca2);
+
+    let blk = Coherence::Block {
+        len: NonZeroU64::new(3).unwrap(),
+    };
+    let mut ff1 = FlatFading::new(key, FadingLaw::Rician { k_factor: 2.0 }, blk)
+        .unwrap()
+        .with_csi_error(0.05)
+        .unwrap();
+    let mut ff2 = FlatFading::new(key, FadingLaw::Rician { k_factor: 2.0 }, blk)
+        .unwrap()
+        .with_csi_error(0.05)
+        .unwrap();
+    let mut g1 = [[0.0_f32; 2]; 8];
+    let mut g2 = [[0.0_f32; 2]; 8];
+    let mut h1 = [[0.0_f32; 2]; 8];
+    let mut h2 = [[0.0_f32; 2]; 8];
+    ff1.fill_with_estimates_into(&mut g1, &mut h1);
+    ff2.fill_with_estimates_into(&mut g2, &mut h2);
+    assert_eq!(g1, g2);
+    assert_eq!(h1, h2);
+
+    let mut ba1 = BiAwgn::new(key, 0.5).unwrap();
+    let mut ba2 = BiAwgn::new(key, 0.5).unwrap();
+    let mut br1 = [0.0_f32; 4];
+    let mut br2 = [0.0_f32; 4];
+    ba1.apply_faded_into(
+        Bits::unpacked(&[0, 1, 0, 1]),
+        &[0.5, 1.2, 0.8, 1.5],
+        &mut br1,
+    )
+    .unwrap();
+    ba2.apply_faded_into(
+        Bits::unpacked(&[0, 1, 0, 1]),
+        &[0.5, 1.2, 0.8, 1.5],
+        &mut br2,
+    )
+    .unwrap();
+    assert_eq!(br1, br2);
+
+    let mut oa1 = OrthogonalAwgn::new(key, 3, 0.4).unwrap();
+    let mut oa2 = OrthogonalAwgn::new(key, 3, 0.4).unwrap();
+    let mut or1 = [0.0_f32; 9];
+    let mut or2 = [0.0_f32; 9];
+    oa1.apply_into(&[0u8, 1, 2], &mut or1).unwrap();
+    oa2.apply_into(&[0u8, 1, 2], &mut or2).unwrap();
+    assert_eq!(or1, or2);
+}
+
+#[test]
+fn fill_bytes_nested_prefix_sparse_and_fixed_weight_v1_identity() {
+    let key = Seed::new(0xA55A_C33C_1357_2468).stream(4);
+
+    // 1. SimRng::fill_bytes frozen LE next_u64 word contract (empty, 3, 8, 13 bytes) + continuation.
+    for len in [0usize, 3, 8, 13, 16, 17] {
+        let mut r_fill = key.rng(Domain::Source);
+        let mut r_words = key.rng(Domain::Source);
+        let mut buf = vec![0xAAu8; len];
+        r_fill.fill_bytes(&mut buf);
+
+        let mut expected = Vec::with_capacity(len);
+        for _ in 0..len.div_ceil(8) {
+            let bytes = r_words.next_u64().to_le_bytes();
+            let take = (len - expected.len()).min(8);
+            expected.extend_from_slice(&bytes[..take]);
+        }
+        assert_eq!(buf, expected, "fill_bytes mismatch at len={len}");
+        assert_eq!(
+            r_fill.next_u64(),
+            r_words.next_u64(),
+            "fill_bytes continuation mismatch at len={len}"
+        );
+    }
+
+    // 2. Single-selection nested-prefix invariance on PatternSampler::support_into.
+    let n = 64usize;
+    let mut scratch = vec![0usize; n];
+    let mut max_sel = vec![0usize; 20];
+    PatternSampler::new(key).support_into(n, &mut max_sel, &mut scratch);
+    for w in 0..=20 {
+        let mut sub_sel = vec![0usize; w];
+        PatternSampler::new(key).support_into(n, &mut sub_sel, &mut scratch);
+        assert_eq!(
+            sub_sel,
+            max_sel[..w],
+            "nested prefix violated at weight {w}"
+        );
+    }
+
+    // 3. PatternSampler::error_erasure_support_into + SymbolChannel::substitute_at_in_place
+    //    matches SymbolChannel::fixed_weight_in_place bit-for-bit across all (e, s) edge cases.
+    let input_syms: Vec<u16> = (0..32).map(|i| (i * 7 + 3) % 257).collect();
+    for &(e, s) in &[
+        (0usize, 0usize),
+        (32, 0),
+        (0, 32),
+        (5, 7),
+        (12, 20),
+        (1, 0),
+        (0, 1),
+    ] {
+        let mut ch_direct = SymbolChannel::qsc(key, 257, 0.0).unwrap();
+        let mut syms_direct = input_syms.clone();
+        let mut er_direct = vec![false; 32];
+        let mut scratch_a = vec![0usize; 32];
+        let counts = ch_direct
+            .fixed_weight_in_place(&mut syms_direct, e, s, &mut er_direct, &mut scratch_a)
+            .unwrap();
+        assert_eq!((counts.errors, counts.erasures), (e, s));
+
+        let mut sampler = PatternSampler::new(key);
+        let mut err_pos = vec![0usize; e];
+        let mut era_pos = vec![0usize; s];
+        let mut scratch_b = vec![0usize; 32];
+        sampler.error_erasure_support_into(32, &mut err_pos, &mut era_pos, &mut scratch_b);
+
+        let mut ch_split = SymbolChannel::qsc(key, 257, 0.0).unwrap();
+        let mut syms_split = input_syms.clone();
+        let sub_count = ch_split
+            .substitute_at_in_place(&mut syms_split, &err_pos)
+            .unwrap();
+        assert_eq!(sub_count, e);
+        let mut er_split = vec![false; 32];
+        for &pos in &era_pos {
+            er_split[pos] = true;
+        }
+        assert_eq!(
+            syms_split, syms_direct,
+            "symbol mismatch for (e={e}, s={s})"
+        );
+        assert_eq!(er_split, er_direct, "erasure mismatch for (e={e}, s={s})");
+
+        // Verify replacement RNG continuation matches identically!
+        let mut next_direct = [0u16; 4];
+        let mut next_split = [0u16; 4];
+        ch_direct
+            .substitute_at_in_place(&mut next_direct, &[0, 1, 2, 3])
+            .unwrap();
+        ch_split
+            .substitute_at_in_place(&mut next_split, &[0, 1, 2, 3])
+            .unwrap();
+        assert_eq!(
+            next_direct, next_split,
+            "replacement continuation mismatch for (e={e}, s={s})"
+        );
+    }
+
+    // 4. PatternSampler::sparse_support_into matches frozen Floyd + Fisher-Yates reference word-for-word.
+    let pop = 1u64 << 24;
+    let weight = 12usize;
+    let mut got_sparse = vec![0u64; weight];
+    PatternSampler::new(key).sparse_support_into(pop, &mut got_sparse);
+
+    let mut ref_rng = key.rng(Domain::PatternSupport);
+    let mut exp_sparse = vec![0u64; weight];
+    let start = pop - (weight as u64);
+    for i in 0..weight {
+        let m = start + (i as u64) + 1;
+        let cand = ref_rng.below_u64(NonZeroU64::new(m).unwrap());
+        exp_sparse[i] = if exp_sparse[..i].contains(&cand) {
+            m - 1
+        } else {
+            cand
+        };
+    }
+    for i in 0..weight - 1 {
+        let j = i + ref_rng.below_u64(NonZeroU64::new((weight - i) as u64).unwrap()) as usize;
+        exp_sparse.swap(i, j);
+    }
+    assert_eq!(got_sparse, exp_sparse);
 }

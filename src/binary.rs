@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::channel::InitialState;
 use crate::error::{ChannelError, ConfigError, FitReason, Model, check_len, check_prob};
 use crate::output::Event;
+use crate::pattern::validate_distinct_coords;
 use crate::rng::{Domain, SimRng, StreamKey};
 use crate::sampler::{BitBernoulliStream, ExactProb};
 use crate::solver::{CompiledChain, sample_categorical_state};
@@ -211,6 +212,50 @@ impl<'a> BitsMut<'a> {
             } => self.bytes[i / 8] ^= 0x80u8 >> (i % 8),
         }
     }
+}
+
+/// Deterministically flip each logical bit coordinate in `positions` without allocation.
+///
+/// Respects [`Layout::Unpacked`] and packed [`BitOrder::LsbFirst`] / [`BitOrder::MsbFirst`]
+/// while leaving unused trailing padding bits untouched. Validates unpacked bit values (`0 | 1`)
+/// and distinct in-range coordinates before mutating `bits`.
+///
+/// # Panics
+/// Panics if any coordinate in `positions` is `>= bits.n_bits()`, if `positions` contains
+/// duplicates, or if packed byte storage length mismatches `n_bits.div_ceil(8)`.
+#[track_caller]
+pub fn flip_at_in_place(mut bits: BitsMut<'_>, positions: &[usize]) -> Result<(), ChannelError> {
+    bits.as_bits().validate()?;
+    validate_distinct_coords("binary::flip_at_in_place", positions, bits.n_bits());
+    for &pos in positions {
+        bits.flip_logical(pos);
+    }
+    Ok(())
+}
+
+/// Deterministically copy logical bits from `input` into `output`, erasing every coordinate
+/// listed in `positions` (`None`) without allocation.
+///
+/// # Panics
+/// Panics if `output.len() != input.n_bits()`, if any coordinate in `positions` is
+/// `>= input.n_bits()`, if `positions` contains duplicates, or if packed capacity mismatches.
+#[track_caller]
+pub fn erase_at_into(
+    input: Bits<'_>,
+    positions: &[usize],
+    output: &mut [Option<bool>],
+) -> Result<(), ChannelError> {
+    input.validate()?;
+    let n = input.n_bits();
+    check_len("binary::erase_at_into", "output", output.len(), n);
+    validate_distinct_coords("binary::erase_at_into", positions, n);
+    for (i, dst) in output.iter_mut().enumerate() {
+        *dst = Some(input.get_logical(i));
+    }
+    for &pos in positions {
+        output[pos] = None;
+    }
+    Ok(())
 }
 
 /// Reusable memoryless binary symmetric channel (`Domain::BitFlip`).
